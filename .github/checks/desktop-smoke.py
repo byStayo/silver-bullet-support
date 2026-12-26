@@ -1,0 +1,300 @@
+"""Exercise a clean desktop installation using the bundled Python and a synthetic clip."""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+from pathlib import Path
+
+import requests
+
+win = os.name == "nt"
+install = Path(sys.argv[1]).resolve()
+version = sys.argv[2]
+bundle = install if win else install / "Contents/Resources"
+executable = (
+    install / "Silver Bullet.exe" if win else install / "Contents/MacOS/Silver Bullet"
+)
+ffmpeg = bundle / "bin" / ("ffmpeg.exe" if win else "ffmpeg")
+assert executable.is_file() and ffmpeg.is_file()
+manifest = json.loads((bundle / "program/app-files.json").read_bytes())
+assert manifest["version"] == version
+for name, digest in manifest["files"].items():
+    assert (
+        hashlib.sha256((bundle / "program" / name).read_bytes()).hexdigest() == digest
+    ), name
+print("Verified", len(manifest["files"]), "packaged program files", flush=True)
+
+
+def until(get, seconds, what):
+    deadline = time.monotonic() + seconds
+    while True:
+        if proc.poll() is not None:
+            raise RuntimeError(f"Launcher exited with {proc.returncode} during {what}")
+        try:
+            result = get()
+            if result:
+                return result
+        except (
+            requests.RequestException,
+            FileNotFoundError,
+            json.JSONDecodeError,
+            KeyError,
+            PermissionError,
+        ):
+            pass
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Timeout waiting for " + what)
+        time.sleep(0.7)
+
+
+def read(name):
+    return json.loads((data / name).read_bytes())
+
+
+def session():
+    port = until(lambda: read("port.json")["port"], 120, "port")
+    base = "http://127.0.0.1:" + str(port)
+    client = requests.Session()
+    client.trust_env = False
+    client.headers.update(Origin=base)
+    until(
+        lambda: (
+            client.get(base + "/health", timeout=2).json().get("service")
+            == "silver-bullet"
+        ),
+        150,
+        "health",
+    )
+    assert client.get(base + "/make", timeout=10).ok
+    assert client.get(base + "/api/desktop", timeout=10).status_code in (401, 403)
+    token = subprocess.check_output(
+        [sys.executable, "-B", "-m", "desktop.entry", str(port)],
+        cwd=studio,
+        env={**env, "SILVER_BULLET_APP": "1", "SILVER_BULLET_BUNDLE": str(bundle)},
+        text=True,
+        timeout=45,
+    ).strip()
+    assert client.post(base + "/api/session", json={"entry": token}, timeout=20).ok
+
+    def action(verb, **fields):
+        result = client.post(
+            base + "/api/desktop", json={"action": verb, **fields}, timeout=60
+        )
+        assert result.ok, (verb, result.status_code)
+
+    def info():
+        res = client.get(base + "/api/desktop", timeout=55)
+        if res.status_code != 200:
+            raise RuntimeError("Setup failed with HTTP " + str(res.status_code))
+        return res.json()
+
+    return base, client, action, info
+
+
+def running():
+    jobs = read("jobs.json")
+    return len(jobs) == 8 and all(
+        j["running"] and not j["problem"] for j in jobs.values()
+    )
+
+
+def start():
+    return subprocess.Popen([str(executable)], env=env, cwd=work)
+
+
+def quit_app():
+    if proc.poll() is None:
+        done = subprocess.run(
+            [str(executable), "--quit"], check=False, env=env, cwd=work, timeout=65
+        )
+        assert done.returncode == 0, "Could not request shutdown"
+        assert proc.wait(timeout=35) == 0, "Did not quit cleanly"
+
+
+def window_status():
+    import ctypes
+
+    import psutil
+
+    windows = []
+
+    def visit(hwnd, unused):
+        pid = ctypes.c_ulong()
+        ctypes.windll.user32.GetWindowThreadProcessId(
+            ctypes.c_void_p(hwnd), ctypes.byref(pid)
+        )
+        if pid.value == proc.pid and ctypes.windll.user32.IsWindowVisible(
+            ctypes.c_void_p(hwnd)
+        ):
+            title = ctypes.create_unicode_buffer(256)
+            ctypes.windll.user32.GetWindowTextW(
+                ctypes.c_void_p(hwnd), title, len(title)
+            )
+            if title.value == "Silver Bullet":
+                windows.append(hwnd)
+        return True
+
+    callback = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(visit)
+    ctypes.windll.user32.EnumWindows(callback, 0)
+    has_webview = any(
+        p.name().lower() == "msedgewebview2.exe"
+        for p in psutil.Process(proc.pid).children(recursive=True)
+    )
+    print(
+        "Visible Silver Bullet window:", bool(windows), "WebView2 process:", has_webview
+    )
+
+
+def safe_diagnostics():
+    for p in (data / "Logs").glob("*.log"):
+        lines = p.read_text(errors="ignore").splitlines()
+        codes = [
+            line.split(":")[0][:55]
+            for line in lines
+            if line.split(":")[0].endswith(("Error", "Exception"))
+        ]
+        print(
+            p.name,
+            "exceptions",
+            codes[-4:],
+            "starts",
+            sum("--- started" in x for x in lines),
+        )
+        if p.name == "app.log":
+            print(
+                "Window fallback logged:",
+                any(
+                    "browser" in s.lower() or "could not create the window" in s.lower()
+                    for s in lines
+                ),
+            )
+    if (data / "jobs.json").exists():
+        print("Workers", {k: v.get("running") for k, v in read("jobs.json").items()})
+
+
+with tempfile.TemporaryDirectory(prefix="Silver Bullet QA ") as tmp:
+    work = Path(tmp)
+    data = work / "App data"
+    studio = data / "Studio"
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(
+            (
+                "SILVER_BULLET",
+                "STUDIO_",
+                "GH_",
+                "GITHUB_",
+                "PYTHON",
+                "OPENAI",
+                "CLAUDE",
+                "CODEX",
+                "ANTHROPIC",
+                "TYPESAFE",
+                "ACTIONS_",
+            )
+        )
+    }
+    env["SILVER_BULLET_DATA"] = str(data)
+    if not win:
+        env.update(HOME=str(work), PATH="/usr/bin:/bin:/usr/sbin:/sbin")
+    source = work / "Camera A"
+    source.mkdir()
+    movie = source / "Sunrise 01.mp4"
+    subprocess.run(
+        [
+            str(ffmpeg),
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x480:rate=24:duration=2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(movie),
+        ],
+        check=True,
+        timeout=35,
+    )
+    contents = movie.read_bytes()
+    proc = start()
+    try:
+        base, c, act, info = session()
+        setup = info()
+        assert setup["version"] == version and not setup["named"]
+        print("First launch and protected setup passed on", setup["system"], flush=True)
+        act("name", name="Example", studio="Sample")
+        act("add-folder", path=str(source))
+
+        def rows():
+            return c.get(base + "/api/footage?view=sources", timeout=10).json()["rows"]
+
+        clips = until(rows, 120, "first enrolled clip")
+        assert len(clips) == 1
+        clip = clips[0]["url"]
+        assert c.get(base + clip, timeout=25).content == contents
+        r = c.get(base + clip, headers={"Range": "bytes=8-33"}, timeout=10)
+        assert r.status_code == 206 and r.content == contents[8:34]
+        assert movie.read_bytes() == contents
+        print(
+            "Solo import, original bytes, seeking and non-destructive access passed",
+            flush=True,
+        )
+        until(running, 105, "all eight jobs")
+        cert = studio / "data/mobile/studio-identity.pem"
+        until(cert.exists, 35, "phone certificate")
+        pair = c.post(base + "/api/phone-pair", json={}, timeout=30).json()
+        code = urllib.parse.parse_qs(urllib.parse.urlsplit(pair["url"]).query)["code"][
+            0
+        ]
+        mobile = requests.Session()
+        mobile.trust_env = False
+        mobile.verify = str(cert)
+        gateway = "https://127.0.0.1:48732"
+
+        def pair_once():
+            result = mobile.post(gateway + "/v1/pair", json={"code": code}, timeout=20)
+            result.raise_for_status()
+            return result.json()["token"]
+
+        token = pair_once()
+        assert mobile.get(gateway + clip, timeout=10).status_code in (401, 403)
+        mobile.headers.update(Authorization="Bearer " + token)
+        assert mobile.get(gateway + clip, timeout=10).content == contents
+        result = mobile.post(
+            gateway + "/api/upload?cut_room=1&brand=california&name=ExamplePhone.mp4",
+            data=contents,
+            headers={"Content-Type": "application/octet-stream"},
+            timeout=35,
+        )
+        assert result.ok, result.status_code
+        until(lambda: len(rows()) == 2, 120, "phone upload")
+        print("All eight jobs, HTTPS pairing, playback and upload passed", flush=True)
+        assert running()
+        if win:
+            window_status()
+        quit_app()
+        proc = start()
+        base, c, act, info = session()
+        state = info()
+        assert (
+            state["named"]
+            and state["name"] == "Example"
+            and len(state["footage"]["folders"]) == 1
+        )
+        until(lambda: len(rows()) == 2, 90, "saved media")
+        quit_app()
+        assert movie.read_bytes() == contents
+        print("Restart, saved setup, retained media and clean quit passed", flush=True)
+    finally:
+        safe_diagnostics()
+        if proc.poll() is None:
+            quit_app()

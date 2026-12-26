@@ -1,0 +1,74 @@
+name: Prepare windows desktop preview
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && github.repository == 'byStayo/silver-bullet-support'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - name: Assemble the verified installer in the draft
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import hashlib, json, os, subprocess, pathlib
+          repo = os.environ['GITHUB_REPOSITORY']
+          def draft(number, tag):
+              row = json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/releases/{number}']))
+              assert row['draft'] and row['tag_name'] == tag
+              return {a['name']: a for a in row['assets']}
+          chunks = draft(498558575, 'stage-1.1.1-7e13274e')
+          target = draft(498551299, 'v1.1.1')
+          name = "Silver-Bullet-Setup-1.1.1-Windows-x64.exe"
+          digest = "3a0e1daeda49475dc31c7e365b308596c632d968abfb3a3aa6d2ebd9136ce358"
+          path = pathlib.Path(os.environ['RUNNER_TEMP']) / name
+          def download(asset, dest):
+              with dest.open('wb') as out:
+                  subprocess.run(['gh','api','-H','Accept: application/octet-stream', f"repos/{repo}/releases/assets/{asset['id']}"], stdout=out, check=True)
+              with dest.open('rb') as file:
+                  assert 'sha256:' + hashlib.file_digest(file,'sha256').hexdigest() == asset['digest']
+          if name in target:
+              assert target[name]['digest'] == 'sha256:' + digest
+              download(target[name], path)
+          else:
+              part = path.with_suffix('.part')
+              with path.open('wb') as out:
+                  for i in range(20):
+                      download(chunks[f'{name}.part{i:03}'], part)
+                      out.write(part.read_bytes())
+              part.unlink()
+              with path.open('rb') as file:
+                  assert hashlib.file_digest(file,'sha256').hexdigest()==digest
+              subprocess.run(['gh','release','upload','v1.1.1',str(path),'-R',repo],check=True)
+          assert draft(498551299,'v1.1.1')[name]['digest']=='sha256:'+digest
+          print('Draft checksum matches the original installer')
+      - name: Get this revision of the standalone verification script
+        shell: pwsh
+        run: |
+          Move-Item "$env:RUNNER_TEMP\Silver-Bullet-Setup-1.1.1-Windows-x64.exe" "$env:RUNNER_TEMP\setup.exe"
+          $script = Join-Path $env:RUNNER_TEMP 'smoke.py'
+          curl.exe --fail --silent --show-error --location --output $script "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_SHA/.github/checks/desktop-smoke.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Check script missing' }
+          if ((Get-FileHash $script -Algorithm SHA256).Hash -ne '6d789915fc7983681910d1579fe723a9e55dc7f7930ad14634f5739beba31b19') { throw 'Check script mismatch' }
+      - name: Install from scratch
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode)" }
+          $root = "$env:ProgramFiles\Silver Bullet"
+          if (!(Test-Path "$root\Silver Bullet.exe")) { throw 'Missing app' }
+          Write-Host (Get-Item "$root\Silver Bullet.exe").VersionInfo.FileVersion
+      - name: Launch, import footage, pair, play, restart and quit
+        shell: pwsh
+        run: |
+          $root = "$env:ProgramFiles\Silver Bullet"
+          & "$root\python\python.exe" -B -u "$env:RUNNER_TEMP\smoke.py" "$root" 1.1.1
+          if ($LASTEXITCODE -ne 0) { throw 'App verification failed' }
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          $root = "$env:ProgramFiles\Silver Bullet"
+          $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
