@@ -1,0 +1,42 @@
+name: Check the Windows desktop preview
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Download and verify the packaged installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = 'Silver-Bullet-Setup-1.1.1-Windows-x64.exe'
+          $target = Join-Path $env:RUNNER_TEMP 'setup.exe'
+          curl.exe --fail --silent --show-error --location --output $target "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.1.1/$file"
+          if ($LASTEXITCODE -ne 0) { throw 'Installer download failed' }
+          if ((Get-FileHash $target -Algorithm SHA256).Hash -ne '3a0e1daeda49475dc31c7e365b308596c632d968abfb3a3aa6d2ebd9136ce358') { throw 'Installer checksum mismatch' }
+          $script = Join-Path $env:RUNNER_TEMP 'smoke.py'
+          curl.exe --fail --silent --show-error --location --output $script "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_SHA/.github/checks/desktop-smoke.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Check script missing' }
+          Write-Host 'Verified installer SHA-256'
+      - name: Install from scratch
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode)" }
+          $root = "$env:ProgramFiles\Silver Bullet"
+          if (!(Test-Path "$root\Silver Bullet.exe")) { throw 'Missing app' }
+          Write-Host (Get-Item "$root\Silver Bullet.exe").VersionInfo.FileVersion
+      - name: Launch, import footage, pair, play, restart and quit
+        shell: pwsh
+        run: |
+          $root = "$env:ProgramFiles\Silver Bullet"
+          & "$root\python\python.exe" -B -u "$env:RUNNER_TEMP\smoke.py" "$root" 1.1.1
+          if ($LASTEXITCODE -ne 0) { throw 'App verification failed' }
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          $root = "$env:ProgramFiles\Silver Bullet"
+          $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
