@@ -18,7 +18,7 @@ def check(bundle, root):
     home.install(bundle / "program", studio)
     os.environ.update(home.environment(48731))
     sys.path.insert(0, str(studio))
-    from tools import cut_room_media as media, inspo_grade, cut_room_watch as watch
+    from tools import cut_room_media as media, inspo_grade, reel_color, cut_room_watch as watch
     from tools.prepare_match_grade import audio_hash
 
     cfg = media.config()
@@ -67,11 +67,16 @@ def check(bundle, root):
              {"first": 15, "end": 30, "referenceShot": 1}]
     match = dict(originalReferenceStarts=[0, 0.5], originalReferenceDuration=1,
                  reference=dict(revision=target), shots=shots, aperture=None, timing=True)
-    profiles = [{}, {}]
-    inspo_grade.render(cfg, root, folder, match, guide, output, [{}, {}], profiles, print, True)
-    assert all(not p["checks"][-1]["veto"] for p in profiles)
+    marks = [{}, {}]
+    # This is the same shared path used by shot_finish.finish_plate for new edits.
+    reel_color.finish(cfg, root, folder, match, guide, output, marks, print, fmt="9:16")
+    profiles = [mark["finish"]["9:16"] for mark in marks]
+    assert all(p["sight"] and not p["checks"][-1]["veto"] for p in profiles)
+    assert [p["transfer"]["referenceShot"] for p in profiles] == [0, 1]
     assert watch.digest(movie) == original and watch.digest(guide) == target
-    assert watch.digest(output) == profiles[0]["render"]["output_sha256"]
+    assert watch.digest(output) == profiles[0]["outputSHA"]
+    assert profiles[0]["cameraPlateSHA"] == original
+    assert profiles[0]["distance"] <= 0.012
     assert media.play_info(cfg, output, 30) == (30, 720, 1280)
     assert audio_hash(cfg, movie) == audio_hash(cfg, output)
     # Check the cut in the decoded movie independently of the renderer's receipt.
@@ -83,8 +88,8 @@ def check(bundle, root):
             difference = pixels[row + 16] - pixels[row + 56]
             assert difference > 90 if frame < 15 else difference < -90
     print("Passed 30 decoded portrait frames, cut at frame 15, intact audio and unchanged originals.")
-    print("Renderer", profiles[0]["render"]["version"], "mode", profiles[0]["render"]["mode"],
-          "and final per-shot mixes", [p["mix"] for p in profiles])
+    print("Verified the installed shot color renderer and both shot checks.",
+          "Maximum decoded color error:", profiles[0]["distance"])
 
 
 if __name__ == "__main__":
