@@ -1,5 +1,12 @@
 name: Check the Windows desktop preview
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        type: choice
+        description: Choose the checks to run after installation
+        default: all
+        options: [all, render]
 permissions:
   contents: read
 jobs:
@@ -29,12 +36,14 @@ jobs:
           if (!(Test-Path "$root\Silver Bullet.exe")) { throw 'Missing app' }
           Write-Host (Get-Item "$root\Silver Bullet.exe").VersionInfo.FileVersion
       - name: Launch, import footage, pair, play, restart and quit
+        if: inputs.scope != 'render'
         shell: pwsh
         run: |
           $root = "$env:ProgramFiles\Silver Bullet"
           & "$root\python\python.exe" -B -u "$env:RUNNER_TEMP\smoke.py" "$root" 1.1.1
           if ($LASTEXITCODE -ne 0) { throw 'App verification failed' }
       - name: Exercise linked libraries, remote video and unlinking
+        if: inputs.scope != 'render'
         shell: pwsh
         run: |
           $root = "$env:ProgramFiles\Silver Bullet"
@@ -43,6 +52,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Library check script missing' }
           & "$root\python\python.exe" -B -u $script "$root"
           if ($LASTEXITCODE -ne 0) { throw 'Sharing verification failed' }
+      - name: Check local vision, color, cut timing and audio
+        shell: pwsh
+        run: |
+          $root = "$env:ProgramFiles\Silver Bullet"
+          $script = Join-Path $env:RUNNER_TEMP 'desktop-render.py'
+          curl.exe --fail --silent --show-error --location --output $script "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_SHA/.github/checks/desktop-render.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Render check script missing' }
+          & "$root\python\python.exe" -B -u $script "$root"
+          if ($LASTEXITCODE -ne 0) { throw 'Render verification failed' }
       - name: Uninstall
         if: always()
         shell: pwsh
