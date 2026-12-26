@@ -34,9 +34,20 @@ jobs:
           $root = "$env:ProgramFiles\Silver Bullet"
           & "$root\python\python.exe" -B -u "$env:RUNNER_TEMP\smoke.py" "$root" 1.1.1
           if ($LASTEXITCODE -ne 0) { throw 'App verification failed' }
-      - name: Uninstall
+      - name: Exercise linked libraries, remote video and unlinking
         shell: pwsh
         run: |
           $root = "$env:ProgramFiles\Silver Bullet"
+          $script = Join-Path $env:RUNNER_TEMP 'shared-library.py'
+          curl.exe --fail --silent --show-error --location --output $script "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_SHA/.github/checks/shared-library.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Library check script missing' }
+          & "$root\python\python.exe" -B -u $script "$root"
+          if ($LASTEXITCODE -ne 0) { throw 'Sharing verification failed' }
+      - name: Uninstall
+        if: always()
+        shell: pwsh
+        run: |
+          $root = "$env:ProgramFiles\Silver Bullet"
+          if (!(Test-Path "$root\Uninstall.exe")) { exit 0 }
           $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }

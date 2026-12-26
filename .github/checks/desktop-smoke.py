@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -149,6 +150,27 @@ def window_status():
         "Visible Silver Bullet window:", bool(windows), "WebView2 process:", has_webview
     )
 
+    if windows and has_webview:
+        # Check only this app's own public setup labels. Never log field values.
+        probe = r"""
+        Add-Type -AssemblyName UIAutomationClient
+        Add-Type -AssemblyName UIAutomationTypes
+        $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new([long]$env:SB_WINDOW))
+        $labels = @("Add a folder", "Your footage", "Connect my iPhone", "Show a code")
+        $elements = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        $found = @($elements | ForEach-Object { $_.Current.Name } | Where-Object { $_ -in $labels } | Select-Object -Unique)
+        Write-Output ($found -join ", ")
+        """
+        detected = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", probe],
+            check=False,
+            env={**env, "SB_WINDOW": str(windows[0])},
+            capture_output=True,
+            text=True,
+            timeout=35,
+        )
+        print("Accessible setup controls:", detected.stdout.strip() or "unavailable")
+
 
 def safe_diagnostics():
     for p in (data / "Logs").glob("*.log"):
@@ -165,6 +187,22 @@ def safe_diagnostics():
             "starts",
             sum("--- started" in x for x in lines),
         )
+        if p.name == "studio.log":
+            frames = []
+            aborts = set()
+            for line in lines:
+                if line.startswith("Traceback"):
+                    frames = []
+                found = re.search(
+                    r'File ".*[\\/]([a-zA-Z0-9_]+[.]py)", line [0-9]+, in ([a-zA-Z0-9_]+)',
+                    line,
+                )
+                if found:
+                    frames.append(".".join(found.groups()))
+                if line.startswith("ConnectionAbortedError:"):
+                    aborts.add(" -> ".join(frames[-4:]))
+            for excerpt in sorted(aborts):
+                print("Closed client connection:", excerpt)
         if p.name == "app.log":
             print(
                 "Window fallback logged:",
