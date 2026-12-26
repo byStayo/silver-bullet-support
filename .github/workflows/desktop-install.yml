@@ -1,16 +1,17 @@
-name: Check the Windows desktop preview
+name: Check the public desktop previews
 on:
   workflow_dispatch:
     inputs:
       scope:
         type: choice
-        description: Choose the checks to run after installation
+        description: Choose both platforms, one platform, or the Windows render check
         default: all
-        options: [all, render]
+        options: [all, windows, mac, render]
 permissions:
   contents: read
 jobs:
   install:
+    if: inputs.scope != 'mac'
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -69,3 +70,49 @@ jobs:
           if (!(Test-Path "$root\Uninstall.exe")) { exit 0 }
           $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
+  mac:
+    if: inputs.scope == 'all' || inputs.scope == 'mac'
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Verify the public disk image, copy the app and eject the image
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          sw_vers -productVersion
+          test "$(uname -m)" = arm64
+          file=Silver-Bullet-1.1.1-macOS-arm64.dmg
+          curl --fail --silent --show-error --location --output "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.1/$file"
+          echo "6592adb9493a5984a11332df0899b408553c159512d746c78a147552eb3c057b  $file" | shasum -a 256 -c -
+          codesign --verify --strict "$file"
+          xcrun stapler validate "$file"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$file"
+          mkdir mounted Applications
+          hdiutil attach "$file" -readonly -nobrowse -mountpoint "$PWD/mounted"
+          trap 'hdiutil detach "$PWD/mounted"' EXIT
+          test "$(readlink mounted/Applications)" = /Applications
+          ditto "mounted/Silver Bullet.app" "Applications/Silver Bullet.app"
+          hdiutil detach "$PWD/mounted"
+          trap - EXIT
+          app="$PWD/Applications/Silver Bullet.app"
+          codesign --verify --deep --strict "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = 1.1.1
+          echo "Verified the installed arm64 app and ejected the disk image."
+      - name: Launch, import footage, pair, play, restart and quit
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          app="$PWD/Applications/Silver Bullet.app"
+          curl --fail --silent --show-error --location --output smoke.py "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/checks/desktop-smoke.py"
+          "$app/Contents/Resources/python/bin/python3" -B -u smoke.py "$app" 1.1.1
+      - name: Check local color, cut timing and audio
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          app="$PWD/Applications/Silver Bullet.app"
+          curl --fail --silent --show-error --location --output desktop-render.py "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/checks/desktop-render.py"
+          "$app/Contents/Resources/python/bin/python3" -B -u desktop-render.py "$app"
