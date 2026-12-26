@@ -47,7 +47,21 @@ class Desktop:
             j for j in self.runner.jobs if j.name in ("studio", "phone")
         ]
         phone = next(j for j in self.runner.jobs if j.name == "phone")
-        phone.words += ("--listen", "127.0.0.1", "--port", str(tls))
+        # The gateway's reply advertises its own address on every handshake.
+        # Match that address to our loopback-only listener as well as the client.
+        assert phone.words[0] == "mobile_gateway.py"
+        phone.words = (
+            "-c",
+            (
+                "import runpy;from studio import phone;phone.addresses=lambda:['127.0.0.1'];"
+                "runpy.run_module('mobile_gateway',run_name='__main__')"
+            ),
+            *phone.words[1:],
+            "--listen",
+            "127.0.0.1",
+            "--port",
+            str(tls),
+        )
         phone.ready = None
         self.runner.env.update(
             SILVER_BULLET_LINK_PORT=str(tls), SILVER_BULLET_DATA=str(data)
@@ -163,11 +177,28 @@ def main():
         original = {r["id"] for r in rows()}
         b = Desktop(stack, root, "South", 48863, 48864, "blue")
         assert a.content != b.content
+        # A local entry can be played before its index for sharing is ready.
+        for desktop, expected in ((a, 2), (b, 1)):
+            wait_for(
+                lambda d=desktop, n=expected: (
+                    int(d.link("print(len(linked.listing()))")) == n
+                ),
+                "shareable footage",
+            )
         invite = a.link('print(linked.code()["code"])')
         b.link("phone.PORT=48862;linked.join(input())", stdin=invite + "\n")
         a.link("linked.look()")
         b.link("linked.look()")
-        assert len(rows()) == len(a.rows()) == len(b.rows()) == 3
+        counts = (len(rows()), len(a.rows()), len(b.rows()))
+        print("Phone and desktop counts", counts)
+        if counts != (3, 3, 3):
+            for desktop in (a, b):
+                print(
+                    desktop.link(
+                        "print([(x['online'],x['clips'],x['new']) for x in linked.shown()]);print('remote entries',len(linked.library().rows('drives')))"
+                    )
+                )
+        assert counts == (3, 3, 3)
         print("Same-named camera clips and a phone upload available on both computers")
         peer = next(r for r in rows() if r["id"] not in original)
         media = a.gateway + peer["url"]
