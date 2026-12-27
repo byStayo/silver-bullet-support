@@ -12,14 +12,14 @@ STAGE = 499709534
 FILES = {
     "check-w": ("input.sealed", 3058885, "90fc79661c6634755b2d66aadc220e9cd7f97bc14249c678f08c02f9807cab2b"),
     "mac117": ("desktop.dmg", 1311641766, "54b82c6b6fb0b218fb903154cae60a6aab15e97011001fe9197fc533f2565fb2"),
-    "check-i": ("input.sealed", 2846228, "b04d4732a3330c5df1b569c63cd26d976c856070b3708a939ca48b69e42b3a2b"),
+    "check-i": ("input.sealed", 10136565, "5e7964ee21dca6a7815bba0546b10740208f4ce2793e716f68c485150b93e4a2"),
     "check-p": ("input.sealed", 13809573, "b04d46eb3927ac9519bc6f18673265c42cac90d2a4203c8af9e5b37bfd4ef3c0"),
     "win": ("setup.exe", 1471246684, "dc4e7862b89324eef56230013659b76a9f15c9fc50dabe4410a464b890b8d165"),
     "mac": ("test.dmg", 1316557024, "4cc57052a77d6df08d96dbcef0fec6d422a5c33751a699cff49cea46fdeacbf2"),
 }
 
 
-ALIASES = {"check-p": "check-p21", "check-i": "check-i30", "check-w": "check-w4"}
+ALIASES = {"check-p": "check-p21", "check-i": "check-i31", "check-w": "check-w4"}
 
 
 def read(path, binary=False):
