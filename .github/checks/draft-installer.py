@@ -19,18 +19,28 @@ def read(path, binary=False):
     cmd = ["gh", "api", "--method", "GET", f"repos/{REPO}/releases/{path}"]
     if binary:
         cmd.extend(["--header", "Accept: application/octet-stream"])
+    options = {}
+    if binary and sys.platform == 'darwin':
+        # Pass the ephemeral repository credential by stdin. curl removes
+        # Authorization on the redirect to the asset storage host.
+        cmd = ["/usr/bin/curl", "-q", "--fail", "--silent", "--show-error", "--location",
+               "--max-redirs", "1", "--proto", "=https", "--proto-redir", "=https",
+               "--config", "-", "--header", "Accept: application/octet-stream",
+               f"https://api.github.com/repos/{REPO}/releases/{path}"]
+        options["input"] = ('header = "Authorization: Bearer ' + os.environ["GH_TOKEN"] + '"\n').encode()
     # GET only. Do not replay a denied or missing draft or let gh print a
     # redirect to a private asset. Recheck every part before use.
     for attempt in range(3):
         try:
-            data = subprocess.run(cmd, capture_output=True, timeout=120)
+            data = subprocess.run(cmd, capture_output=True, timeout=120, **options)
         except subprocess.TimeoutExpired:
             status = "timeout"
         else:
             if data.returncode == 0:
                 return data.stdout if binary else json.loads(data.stdout)
             status = next((code for code in ("401", "403", "404", "429", "500", "502", "503", "504")
-                           if ("HTTP " + code).encode() in data.stderr), "transport")
+                           if ("HTTP " + code).encode() in data.stderr or
+                           ("returned error: " + code).encode() in data.stderr), f"transport {data.returncode}")
             if status in ("401", "403", "404"):
                 break
         if attempt < 2:
