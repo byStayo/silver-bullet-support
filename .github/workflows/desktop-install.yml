@@ -146,6 +146,7 @@ jobs:
           set -eu
           if [[ "$RUNNER_OS" == Windows ]]; then
             python .github/checks/draft-installer.py win
+            python .github/checks/draft-installer.py win1227
             python .github/checks/draft-installer.py check-w
           else
             python3 .github/checks/draft-installer.py mac
@@ -161,7 +162,7 @@ jobs:
           $installer = Join-Path $env:RUNNER_TEMP 'setup.exe'
           $p = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw 'FAIL · setup' }
-          if ((Get-Item "$app\Silver Bullet.exe").VersionInfo.FileVersion -notlike '1.1.5*') { throw 'FAIL · application version' }
+          if ((Get-Item "$app\Silver Bullet.exe").VersionInfo.FileVersion -ne '1.1.7.1227') { throw 'FAIL · application version' }
           Write-Host 'PASS · fresh Windows install and version'
       - name: Verify macOS trust and install the application
         id: mac-ready
@@ -239,7 +240,7 @@ jobs:
         if: always() && runner.os == 'Windows'
         shell: pwsh
         run: |
-          foreach ($n in @('trial', 'input.sealed', 'checks.zip', "checks-$env:GITHUB_RUN_ID.sealed")) {
+          foreach ($n in @('trial', 'setup.exe', 'original.exe', 'input.sealed', 'checks.zip', "checks-$env:GITHUB_RUN_ID.sealed")) {
             $f = Join-Path $env:RUNNER_TEMP $n
             if (Test-Path -LiteralPath $f) { Remove-Item -Recurse -Force -LiteralPath $f -ErrorAction SilentlyContinue }
           }

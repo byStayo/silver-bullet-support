@@ -15,7 +15,7 @@ def run():
     exe = app / ("python/python.exe" if os.name == "nt" else "Contents/Resources/python/bin/python3")
     cmd = [exe, "-B", "-u", Path(__file__).with_name(check + ".py"), app]
     if check == "desktop-smoke":
-        cmd.append("1.1.5")
+        cmd.append("1.1.7.1227" if os.name == "nt" else "1.1.5")
     result = subprocess.run(cmd, cwd=os.environ["RUNNER_TEMP"], stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, timeout=480)
     if result.returncode:
