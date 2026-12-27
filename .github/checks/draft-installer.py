@@ -12,7 +12,7 @@ STAGE = 499709534
 FILES = {
     "mac1227": ("review.dmg", 1314043857, "02570faba5bbbb50b44b894a1143e65cf9a55edef156d5f07af5289874234d81"),
     "win1227": ("setup.exe", 1471214724, "7f605925e8bdf900c03c512e343ed119d66b7e9ae961ab7f50d8fa4ae445882b"),
-    "check-w": ("input.sealed", 36235, "c439bf378a116864f680957ae593ef3aaf144b453a948d4d11556ea0eebc8694"),
+    "check-w": ("input.sealed", 9860678, "a130d8423f95026cf8274186c63c29afb1285e07872710331399babb7b8dd370"),
     "mac117": ("desktop.dmg", 1311641766, "54b82c6b6fb0b218fb903154cae60a6aab15e97011001fe9197fc533f2565fb2"),
     "check-i": ("input.sealed", 11860459, "12cb3de458cd0f2bab41cb8f52b4ea8e067c0a27731ff2ce014c550c3d79b523"),
     "check-p": ("input.sealed", 6293441, "7693464e06820adb9beb41501eb706ece81f9fc0a2fb9cdd6250cbc22261cfcd"),
@@ -21,7 +21,7 @@ FILES = {
 }
 
 
-ALIASES = {"check-p": "check-p32", "check-i": "check-i48", "check-w": "check-w5"}
+ALIASES = {"check-p": "check-p32", "check-i": "check-i48", "check-w": "check-w6"}
 
 
 def read(path, binary=False):
