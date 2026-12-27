@@ -10,6 +10,7 @@ import time
 REPO = "byStayo/silver-bullet-support"
 STAGE = 499709534
 FILES = {
+    "check-w": ("input.sealed", 3138045, "4858e8e940db9a5afec921b29097d23afaaf5303fc4c18c83af20df861d9d04b"),
     "mac117": ("desktop.dmg", 1311641766, "54b82c6b6fb0b218fb903154cae60a6aab15e97011001fe9197fc533f2565fb2"),
     "check-i": ("input.sealed", 10133202, "f84b83aa72d25c0fa489ba8fff1c1d52e50eb7bd3744514e45160a7d60fcba91"),
     "check-p": ("input.sealed", 21411892, "42530a1e559d00ce63024f8fc1f5d0a3d4b0cea483d3c8aee0792dd28cfb2646"),
@@ -18,7 +19,7 @@ FILES = {
 }
 
 
-ALIASES = {"check-p": "check-p14", "check-i": "check-i13"}
+ALIASES = {"check-p": "check-p14", "check-i": "check-i13", "check-w": "check-w1"}
 
 
 def read(path, binary=False):

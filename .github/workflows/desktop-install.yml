@@ -128,7 +128,7 @@ jobs:
     # No repository token is supplied to setup, the app, or any checks.
     permissions:
       contents: write
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - name: Check out only public test instructions
         shell: bash
@@ -146,6 +146,7 @@ jobs:
           set -eu
           if [[ "$RUNNER_OS" == Windows ]]; then
             python .github/checks/draft-installer.py win
+            python .github/checks/draft-installer.py check-w
           else
             python3 .github/checks/draft-installer.py mac
           fi
@@ -210,6 +211,38 @@ jobs:
             python3 .github/checks/installed-check.py desktop-render "$env:RUNNER_TEMP/Applications/Silver Bullet.app"
           }
           if ($LASTEXITCODE -ne 0) { throw 'FAIL · export' }
+      - name: Authenticate the private Windows update
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CHECK_KEY: ${{ secrets.SB_CHECKS_1227_8D15 }}
+        run: ./.github/checks/Envelope.ps1 open
+      - name: Check clean update, repair, media, restart and rollback
+        id: update
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: python .github/checks/run-private.py
+      - name: Protect the Windows test receipt
+        id: wseal
+        if: "!cancelled() && (steps.update.outcome == 'success' || steps.update.outcome == 'failure')"
+        shell: pwsh
+        env:
+          CHECK_KEY: ${{ secrets.SB_CHECKS_1227_8D15 }}
+        run: ./.github/checks/Envelope.ps1 seal
+      - name: Return only the encrypted receipt to the private draft
+        if: "!cancelled() && steps.wseal.outcome == 'success'"
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python .github/checks/return-result.py
+      - name: Discard the private Windows update
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($n in @('trial', 'input.sealed', 'checks.zip', "checks-$env:GITHUB_RUN_ID.sealed")) {
+            $f = Join-Path $env:RUNNER_TEMP $n
+            if (Test-Path -LiteralPath $f) { Remove-Item -Recurse -Force -LiteralPath $f -ErrorAction SilentlyContinue }
+          }
       - name: Uninstall the Windows test copy
         if: always() && runner.os == 'Windows' && steps.library-ready.outcome == 'success'
         shell: pwsh

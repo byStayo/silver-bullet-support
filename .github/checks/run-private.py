@@ -26,6 +26,11 @@ def run():
     bundle.unlink()
     # The test process gets no Actions variables, event files, outputs or credentials.
     allowed = {"HOME", "PATH", "USER", "LANG", "TMPDIR", "SHELL", "DEVELOPER_DIR"}
+    if os.name == "nt":
+        allowed |= {"TEMP", "TMP", "LOCALAPPDATA", "USERPROFILE", "PROGRAMFILES", "PROGRAMFILES(X86)",
+                    "PROGRAMDATA", "COMMONPROGRAMFILES", "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE",
+                    "COMSPEC", "APPDATA", "PATHEXT", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
+                    "COMPUTERNAME", "USERNAME", "ALLUSERSPROFILE", "HOMEPATH", "HOMEDRIVE"}
     env = {k: v for k, v in os.environ.items() if k in allowed}
     result = subprocess.run([sys.executable, "-B", "check.py"], cwd=root, env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2100)
