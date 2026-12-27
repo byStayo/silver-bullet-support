@@ -20,7 +20,9 @@ def read(path, binary=False):
         cmd.extend(["--header", "Accept: application/octet-stream"])
     data = subprocess.run(cmd, capture_output=True, timeout=150)
     if data.returncode:
-        raise RuntimeError("Draft access failed")
+        status = next((code for code in ("401", "403", "404", "429", "502", "503") if
+                       ("HTTP " + code).encode() in data.stderr), "failed")
+        raise RuntimeError("Draft access " + status)
     return data.stdout if binary else json.loads(data.stdout)
 
 

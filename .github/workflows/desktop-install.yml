@@ -124,13 +124,20 @@ jobs:
       github.actor == github.repository_owner &&
       (inputs.scope == 'private-windows' || inputs.scope == 'private-mac')
     runs-on: ${{ inputs.scope == 'private-windows' && 'windows-2025' || 'macos-15' }}
+    # GitHub only exposes draft releases to a push-capable principal.
+    # No repository token is supplied to setup, the app, or any checks.
+    permissions:
+      contents: write
     timeout-minutes: 25
     steps:
       - name: Check out only public test instructions
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet
+          git fetch --quiet --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD -- .github/checks
       - name: Verify the unpublished installer
         shell: bash
         env:
