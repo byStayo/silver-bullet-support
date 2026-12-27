@@ -12,13 +12,13 @@ STAGE = 499709534
 FILES = {
     "mac117": ("desktop.dmg", 1311641766, "54b82c6b6fb0b218fb903154cae60a6aab15e97011001fe9197fc533f2565fb2"),
     "check-i": ("input.sealed", 10132310, "e72750ade0e4d96cca32dd61088fb582339b35c9a90a72821013c9c851ec3f46"),
-    "check-p": ("input.sealed", 21411866, "8ce8ff03f5925c0c6d6ad4faf88cd5fc75b51573d8dcc65d86dcfe79e7968b15"),
+    "check-p": ("input.sealed", 21411675, "aadb688fc363b74571ce3a359af4f831da6f92840900d49039d0d3879da9e970"),
     "win": ("setup.exe", 1471246684, "dc4e7862b89324eef56230013659b76a9f15c9fc50dabe4410a464b890b8d165"),
     "mac": ("test.dmg", 1316557024, "4cc57052a77d6df08d96dbcef0fec6d422a5c33751a699cff49cea46fdeacbf2"),
 }
 
 
-ALIASES = {"check-p": "check-p12", "check-i": "check-i9"}
+ALIASES = {"check-p": "check-p13", "check-i": "check-i9"}
 
 
 def read(path, binary=False):
