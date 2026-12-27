@@ -11,14 +11,14 @@ REPO = "byStayo/silver-bullet-support"
 STAGE = 499709534
 FILES = {
     "mac117": ("desktop.dmg", 1311641766, "54b82c6b6fb0b218fb903154cae60a6aab15e97011001fe9197fc533f2565fb2"),
-    "check-i": ("input.sealed", 10132823, "3f51274992dbac9aeeb5b989700d8d26eb558e14d0db342de4dd3841f7a61a87"),
+    "check-i": ("input.sealed", 2925616, "f002993fe7aea095754eef986ffe9572b921023af7ddd7a72d1ae108ec751318"),
     "check-p": ("input.sealed", 21411675, "aadb688fc363b74571ce3a359af4f831da6f92840900d49039d0d3879da9e970"),
     "win": ("setup.exe", 1471246684, "dc4e7862b89324eef56230013659b76a9f15c9fc50dabe4410a464b890b8d165"),
     "mac": ("test.dmg", 1316557024, "4cc57052a77d6df08d96dbcef0fec6d422a5c33751a699cff49cea46fdeacbf2"),
 }
 
 
-ALIASES = {"check-p": "check-p13", "check-i": "check-i10"}
+ALIASES = {"check-p": "check-p13", "check-i": "check-i11"}
 
 
 def read(path, binary=False):
@@ -92,5 +92,5 @@ if __name__ == "__main__":
     kind = sys.argv[1]
     download(kind)
     # Only the on-device model suite uses the second verified installer.
-    if kind == "check-i" and ALIASES[kind] == "check-i3":
+    if kind == "check-i" and ALIASES[kind] == "check-i11":
         download("mac117")
