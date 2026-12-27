@@ -10,14 +10,15 @@ import time
 REPO = "byStayo/silver-bullet-support"
 STAGE = 499709534
 FILES = {
-    "check-i": ("input.sealed", 10127270, "118f36535de3c489af6ece71b705790efb6ed4ca41e0c41df4576903bb58615f"),
+    "mac117": ("desktop.dmg", 1311641766, "54b82c6b6fb0b218fb903154cae60a6aab15e97011001fe9197fc533f2565fb2"),
+    "check-i": ("input.sealed", 211364, "63c84434458257829ce72e3ed84a4453994c22ed3b58e8ad4f245040641f5522"),
     "check-p": ("input.sealed", 21410228, "87628539c0a3a90acd1441bfa1b5f3d55d43cabd3d66a9981cdb1d85b6e0aaa5"),
     "win": ("setup.exe", 1471246684, "dc4e7862b89324eef56230013659b76a9f15c9fc50dabe4410a464b890b8d165"),
     "mac": ("test.dmg", 1316557024, "4cc57052a77d6df08d96dbcef0fec6d422a5c33751a699cff49cea46fdeacbf2"),
 }
 
 
-ALIASES = {"check-p": "check-p5", "check-i": "check-i2"}
+ALIASES = {"check-p": "check-p5", "check-i": "check-i3"}
 
 
 def read(path, binary=False):
@@ -88,4 +89,8 @@ def download(kind):
 if __name__ == "__main__":
     if os.environ.get("GITHUB_REPOSITORY") != REPO or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
         raise SystemExit("Manual support checks only")
-    download(sys.argv[1])
+    kind = sys.argv[1]
+    download(kind)
+    # Only the on-device model suite uses the second verified installer.
+    if kind == "check-i" and ALIASES[kind] == "check-i3":
+        download("mac117")
