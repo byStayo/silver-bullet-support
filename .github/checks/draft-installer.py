@@ -14,14 +14,14 @@ FILES = {
     "win1227": ("setup.exe", 1471214724, "7f605925e8bdf900c03c512e343ed119d66b7e9ae961ab7f50d8fa4ae445882b"),
     "check-w": ("input.sealed", 9860678, "a130d8423f95026cf8274186c63c29afb1285e07872710331399babb7b8dd370"),
     "mac117": ("desktop.dmg", 1311641766, "54b82c6b6fb0b218fb903154cae60a6aab15e97011001fe9197fc533f2565fb2"),
-    "check-i": ("input.sealed", 11860459, "12cb3de458cd0f2bab41cb8f52b4ea8e067c0a27731ff2ce014c550c3d79b523"),
+    "check-i": ("input.sealed", 10141274, "b6cb743b269002a4a5f8cb5c71a3fcd925fe89733b4caa13d01bf2ea255024b7"),
     "check-p": ("input.sealed", 6293441, "7693464e06820adb9beb41501eb706ece81f9fc0a2fb9cdd6250cbc22261cfcd"),
     "win": ("original.exe", 1471246684, "dc4e7862b89324eef56230013659b76a9f15c9fc50dabe4410a464b890b8d165"),
     "mac": ("test.dmg", 1316557024, "4cc57052a77d6df08d96dbcef0fec6d422a5c33751a699cff49cea46fdeacbf2"),
 }
 
 
-ALIASES = {"check-p": "check-p32", "check-i": "check-i48", "check-w": "check-w6"}
+ALIASES = {"check-p": "check-p32", "check-i": "check-i49", "check-w": "check-w6"}
 
 
 def read(path, binary=False):
