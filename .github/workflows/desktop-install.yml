@@ -13,17 +13,17 @@ jobs:
   install:
     if: inputs.scope != 'mac'
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - name: Download and verify the packaged installer
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $file = 'Silver-Bullet-Setup-1.1.1-Windows-x64.exe'
+          $file = 'Silver-Bullet-Setup-1.1.5-Glide-Windows-x64.exe'
           $target = Join-Path $env:RUNNER_TEMP 'setup.exe'
-          curl.exe --fail --silent --show-error --location --output $target "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.1.1/$file"
+          curl.exe --fail --silent --show-error --location --output $target "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.1.5/$file"
           if ($LASTEXITCODE -ne 0) { throw 'Installer download failed' }
-          if ((Get-FileHash $target -Algorithm SHA256).Hash -ne '3a0e1daeda49475dc31c7e365b308596c632d968abfb3a3aa6d2ebd9136ce358') { throw 'Installer checksum mismatch' }
+          if ((Get-FileHash $target -Algorithm SHA256).Hash -ne '04cb2deccd0e03e248e3d57639daed0f01df4207822ce8ec9d2af0604ea4a9ea') { throw 'Installer checksum mismatch' }
           $script = Join-Path $env:RUNNER_TEMP 'smoke.py'
           curl.exe --fail --silent --show-error --location --output $script "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_SHA/.github/checks/desktop-smoke.py"
           if ($LASTEXITCODE -ne 0) { throw 'Check script missing' }
@@ -41,7 +41,7 @@ jobs:
         shell: pwsh
         run: |
           $root = "$env:ProgramFiles\Silver Bullet"
-          & "$root\python\python.exe" -B -u "$env:RUNNER_TEMP\smoke.py" "$root" 1.1.1
+          & "$root\python\python.exe" -B -u "$env:RUNNER_TEMP\smoke.py" "$root" 1.1.5
           if ($LASTEXITCODE -ne 0) { throw 'App verification failed' }
       - name: Exercise linked libraries, remote video and unlinking
         if: inputs.scope != 'render'
@@ -62,6 +62,30 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Render check script missing' }
           & "$root\python\python.exe" -B -u $script "$root"
           if ($LASTEXITCODE -ne 0) { throw 'Render verification failed' }
+      - name: Reopen a library from the previous Windows release after updating
+        if: inputs.scope != 'render'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = "$env:ProgramFiles\Silver Bullet"
+          $script = Join-Path $env:RUNNER_TEMP 'smoke.py'
+          $previous = Join-Path $env:RUNNER_TEMP 'previous.exe'
+          $file = 'Silver-Bullet-Setup-1.1.1-Windows-x64.exe'
+          curl.exe --fail --silent --show-error --location --output $previous "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.1.1/$file"
+          if ($LASTEXITCODE -ne 0) { throw 'Prior installer unavailable' }
+          if ((Get-FileHash $previous -Algorithm SHA256).Hash -ne '3a0e1daeda49475dc31c7e365b308596c632d968abfb3a3aa6d2ebd9136ce358') { throw 'Prior installer checksum mismatch' }
+          $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
+          $p = Start-Process -FilePath $previous -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Prior setup failed' }
+          & "$root\python\python.exe" -B -u $script "$root" 1.1.1 seed
+          if ($LASTEXITCODE -ne 0) { throw 'Prior release check failed' }
+          $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Update failed' }
+          $meta = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Silver Bullet'
+          if ($meta.DisplayVersion -ne '1.1.5' -or $meta.DisplayIcon -ne "$root\Silver Bullet.exe") { throw 'Update metadata mismatch' }
+          & "$root\python\python.exe" -B -u $script "$root" 1.1.5 upgrade
+          if ($LASTEXITCODE -ne 0) { throw 'Library upgrade failed' }
       - name: Uninstall
         if: always()
         shell: pwsh
@@ -73,8 +97,29 @@ jobs:
   mac:
     if: inputs.scope == 'all' || inputs.scope == 'mac'
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
+      - name: Create a disposable library with the previous Mac release
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          file=Silver-Bullet-1.1.1-macOS-arm64.dmg
+          curl --fail --silent --show-error --location --output "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.1/$file"
+          echo "6592adb9493a5984a11332df0899b408553c159512d746c78a147552eb3c057b  $file" | shasum -a 256 -c -
+          codesign --verify --strict "$file"
+          xcrun stapler validate "$file"
+          mkdir previous Applications
+          hdiutil attach "$file" -readonly -nobrowse -mountpoint "$PWD/previous"
+          trap 'hdiutil detach "$PWD/previous"' EXIT
+          ditto "previous/Silver Bullet.app" "Applications/Silver Bullet.app"
+          hdiutil detach "$PWD/previous"
+          trap - EXIT
+          app="$PWD/Applications/Silver Bullet.app"
+          codesign --verify --deep --strict "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          curl --fail --silent --show-error --location --output smoke.py "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/checks/desktop-smoke.py"
+          "$app/Contents/Resources/python/bin/python3" -B -u smoke.py "$app" 1.1.1 seed
       - name: Verify the public disk image, copy the app and eject the image
         shell: bash
         run: |
@@ -82,23 +127,24 @@ jobs:
           cd "$RUNNER_TEMP"
           sw_vers -productVersion
           test "$(uname -m)" = arm64
-          file=Silver-Bullet-1.1.1-macOS-arm64.dmg
-          curl --fail --silent --show-error --location --output "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.1/$file"
-          echo "6592adb9493a5984a11332df0899b408553c159512d746c78a147552eb3c057b  $file" | shasum -a 256 -c -
+          file=Silver-Bullet-1.1.5-Glide-macOS-arm64.dmg
+          curl --fail --silent --show-error --location --output "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.5/$file"
+          echo "25a1120dd66f6240153be11ad75df1a14f264bda06aa783fc6fd0ecf6941d4d5  $file" | shasum -a 256 -c -
           codesign --verify --strict "$file"
           xcrun stapler validate "$file"
           spctl --assess --type open --context context:primary-signature --verbose=2 "$file"
-          mkdir mounted Applications
+          mkdir mounted
           hdiutil attach "$file" -readonly -nobrowse -mountpoint "$PWD/mounted"
           trap 'hdiutil detach "$PWD/mounted"' EXIT
           test "$(readlink mounted/Applications)" = /Applications
+          mv "Applications/Silver Bullet.app" "Applications/Previous.app"
           ditto "mounted/Silver Bullet.app" "Applications/Silver Bullet.app"
           hdiutil detach "$PWD/mounted"
           trap - EXIT
           app="$PWD/Applications/Silver Bullet.app"
           codesign --verify --deep --strict "$app"
           spctl --assess --type execute --verbose=2 "$app"
-          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = 1.1.1
+          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = 1.1.5
           echo "Verified the installed arm64 app and ejected the disk image."
       - name: Launch, import footage, pair, play, restart and quit
         shell: bash
@@ -107,7 +153,8 @@ jobs:
           cd "$RUNNER_TEMP"
           app="$PWD/Applications/Silver Bullet.app"
           curl --fail --silent --show-error --location --output smoke.py "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/checks/desktop-smoke.py"
-          "$app/Contents/Resources/python/bin/python3" -B -u smoke.py "$app" 1.1.1
+          "$app/Contents/Resources/python/bin/python3" -B -u smoke.py "$app" 1.1.5 upgrade
+          "$app/Contents/Resources/python/bin/python3" -B -u smoke.py "$app" 1.1.5
       - name: Check local color, cut timing and audio
         shell: bash
         run: |

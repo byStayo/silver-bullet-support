@@ -1,5 +1,6 @@
 """Exercise a clean desktop installation using the bundled Python and a synthetic clip."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -215,7 +216,47 @@ def safe_diagnostics():
         print("Workers", {k: v.get("running") for k, v in read("jobs.json").items()})
 
 
-with tempfile.TemporaryDirectory(prefix="Silver Bullet QA ") as tmp:
+def check_appearance():
+    if version != "1.1.5":
+        return
+    assert json.loads((studio / "app-files.json").read_bytes()) == manifest
+    expected = {
+        "mark.svg": "5b392c72e2aa97a5daf66d9c17e5b5d552a4779e6014883ce370a7bd9f64b3bd",
+        "studio-design.css": "63d50145ad8e8785c358db7ea6ead3302f822979ae8cb74f672039de1d91cdeb",
+    }
+    page = c.get(base + "/make", timeout=10)
+    page.raise_for_status()
+    for name, digest in expected.items():
+        url = "/static/" + name
+        assert url in page.text
+        image = c.get(base + url, timeout=10)
+        image.raise_for_status()
+        assert hashlib.sha256(image.content).hexdigest() == digest, name
+    icon = bundle / ("program/desktop/icon.ico" if win else "icon.icns")
+    icon_sha = (
+        "bac2d4705cf58d32bbf33726dcd67ac6a439514a28e097bf9037b6512f1ea81c"
+        if win else "edb29fc56c6ff6ac577297364caa1d67d7863b0a9798cab40d6fd869baca955d"
+    )
+    assert hashlib.sha256(icon.read_bytes()).hexdigest() == icon_sha
+    print("Verified installed icon and live Studio logo and theme", flush=True)
+
+
+mode = sys.argv[3] if len(sys.argv) == 4 else "clean"
+assert mode in {"clean", "seed", "upgrade"}
+if mode == "clean":
+    profile = tempfile.TemporaryDirectory(prefix="Silver Bullet QA ")
+else:
+    # Only the disposable public runner owns this generated customer library.
+    assert os.environ.get("GITHUB_ACTIONS") == "true"
+    saved = Path(os.environ["RUNNER_TEMP"]) / "Silver Bullet Upgrade QA"
+    if mode == "seed":
+        assert version == "1.1.1"
+        saved.mkdir()
+    else:
+        assert version == "1.1.5" and saved.is_dir()
+    profile = contextlib.nullcontext(saved)
+
+with profile as tmp:
     work = Path(tmp)
     data = work / "App data"
     studio = data / "Studio"
@@ -242,31 +283,59 @@ with tempfile.TemporaryDirectory(prefix="Silver Bullet QA ") as tmp:
     if not win:
         env.update(HOME=str(work), PATH="/usr/bin:/bin:/usr/sbin:/sbin")
     source = work / "Camera A"
-    source.mkdir()
     movie = source / "Sunrise 01.mp4"
-    subprocess.run(
-        [
-            str(ffmpeg),
-            "-v",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=size=320x480:rate=24:duration=2",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            str(movie),
-        ],
-        check=True,
-        timeout=35,
-    )
+    sha_file = work / "previous-source.sha256"
+    if mode != "upgrade":
+        source.mkdir()
+        subprocess.run(
+            [
+                str(ffmpeg),
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x480:rate=24:duration=2",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                str(movie),
+            ],
+            check=True,
+            timeout=35,
+        )
+    else:
+        before = json.loads((studio / "app-files.json").read_bytes())
+        assert before["version"] == "1.1.1"
+        assert before["files"]["web/mark.svg"] != manifest["files"]["web/mark.svg"]
+        assert sha_file.read_text() == hashlib.sha256(movie.read_bytes()).hexdigest()
     contents = movie.read_bytes()
     proc = start()
     try:
         base, c, act, info = session()
         setup = info()
+        check_appearance()
+        if mode == "upgrade":
+            assert setup["version"] == version and setup["named"]
+            assert setup["name"] == "Example" and len(setup["footage"]["folders"]) == 1
+
+            def saved_rows():
+                found = c.get(base + "/api/footage?view=sources", timeout=10)
+                rows = found.json()["rows"]
+                return rows if len(rows) == 2 else None
+
+            retained = until(saved_rows, 120, "retained footage")
+            for row in retained:
+                response = c.get(base + row["url"], headers={"Range": "bytes=8-33"}, timeout=20)
+                assert response.status_code == 206 and response.content == contents[8:34]
+            until(running, 105, "all eight jobs after upgrade")
+            if win:
+                window_status()
+            quit_app()
+            assert movie.read_bytes() == contents
+            print("Upgrade retained the profile, folder, both clips and seeking", flush=True)
+            sys.exit(0)
         assert setup["version"] == version and not setup["named"]
         print("First launch and protected setup passed on", setup["system"], flush=True)
         act("name", name="Example", studio="Sample")
@@ -331,6 +400,8 @@ with tempfile.TemporaryDirectory(prefix="Silver Bullet QA ") as tmp:
         until(lambda: len(rows()) == 2, 90, "saved media")
         quit_app()
         assert movie.read_bytes() == contents
+        if mode == "seed":
+            sha_file.write_text(hashlib.sha256(contents).hexdigest())
         print("Restart, saved setup, retained media and clean quit passed", flush=True)
     finally:
         safe_diagnostics()
