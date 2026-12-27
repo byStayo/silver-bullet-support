@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 REPO = "byStayo/silver-bullet-support"
 STAGE = 499709534
@@ -18,12 +19,23 @@ def read(path, binary=False):
     cmd = ["gh", "api", "--method", "GET", f"repos/{REPO}/releases/{path}"]
     if binary:
         cmd.extend(["--header", "Accept: application/octet-stream"])
-    data = subprocess.run(cmd, capture_output=True, timeout=150)
-    if data.returncode:
-        status = next((code for code in ("401", "403", "404", "429", "502", "503") if
-                       ("HTTP " + code).encode() in data.stderr), "failed")
-        raise RuntimeError("Draft access " + status)
-    return data.stdout if binary else json.loads(data.stdout)
+    # GET only. Do not replay a denied or missing draft or let gh print a
+    # redirect to a private asset. Recheck every part before use.
+    for attempt in range(3):
+        try:
+            data = subprocess.run(cmd, capture_output=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            status = "timeout"
+        else:
+            if data.returncode == 0:
+                return data.stdout if binary else json.loads(data.stdout)
+            status = next((code for code in ("401", "403", "404", "429", "500", "502", "503", "504")
+                           if ("HTTP " + code).encode() in data.stderr), "transport")
+            if status in ("401", "403", "404"):
+                break
+        if attempt < 2:
+            time.sleep(2 ** attempt)
+    raise RuntimeError("Draft access " + status)
 
 
 def draft():
