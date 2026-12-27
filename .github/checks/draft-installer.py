@@ -1,0 +1,61 @@
+"""Fetch only an exact private QA package. Never write to a release or list download links."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+REPO = "byStayo/silver-bullet-support"
+STAGE = 499709534
+FILES = {
+    "win": ("setup.exe", 1471246684, "dc4e7862b89324eef56230013659b76a9f15c9fc50dabe4410a464b890b8d165"),
+    "mac": ("test.dmg", 1316557024, "4cc57052a77d6df08d96dbcef0fec6d422a5c33751a699cff49cea46fdeacbf2"),
+}
+
+
+def read(path, binary=False):
+    cmd = ["gh", "api", "--method", "GET", f"repos/{REPO}/releases/{path}"]
+    if binary:
+        cmd.extend(["--header", "Accept: application/octet-stream"])
+    data = subprocess.run(cmd, capture_output=True, timeout=150)
+    if data.returncode:
+        raise RuntimeError("Draft access failed")
+    return data.stdout if binary else json.loads(data.stdout)
+
+
+def draft():
+    stage = read(STAGE)
+    if not stage["draft"] or stage["published_at"] or stage["id"] != STAGE:
+        raise RuntimeError("Expected an unpublished QA draft")
+    return {asset["name"]: asset for asset in stage["assets"]}
+
+
+def download(kind):
+    destination, size, expected = FILES[kind]
+    target = Path(os.environ["RUNNER_TEMP"]) / destination
+    assets = draft()
+    total = hashlib.sha256()
+    with target.open("xb") as out:
+        sequence = 0
+        while out.tell() < size:
+            asset = assets.get(f"{kind}-{sequence:03d}.dat")
+            if not asset or asset["state"] != "uploaded" or not 0 < asset["size"] <= 80 * 1024 * 1024:
+                raise RuntimeError("Missing test package segment")
+            part = read(f"assets/{int(asset['id'])}", binary=True)
+            if len(part) != asset["size"] or "sha256:" + hashlib.sha256(part).hexdigest() != asset["digest"]:
+                raise RuntimeError("Test package segment check failed")
+            total.update(part)
+            out.write(part)
+            sequence += 1
+    if target.stat().st_size != size or total.hexdigest() != expected:
+        target.unlink()
+        raise RuntimeError("Installer check failed")
+    draft()
+    print("PASS · private package and prescribed checksum")
+
+
+if __name__ == "__main__":
+    if os.environ.get("GITHUB_REPOSITORY") != REPO or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
+        raise SystemExit("Manual support checks only")
+    download(sys.argv[1])

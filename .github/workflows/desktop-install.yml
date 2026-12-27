@@ -6,12 +6,12 @@ on:
         type: choice
         description: Choose both platforms, one platform, or the Windows render check
         default: all
-        options: [all, windows, mac, render]
+        options: [all, windows, mac, render, private-windows, private-mac]
 permissions:
   contents: read
 jobs:
   install:
-    if: inputs.scope != 'mac'
+    if: inputs.scope == 'windows' || inputs.scope == 'all' || inputs.scope == 'render'
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -116,3 +116,98 @@ jobs:
           app="$PWD/Applications/Silver Bullet.app"
           curl --fail --silent --show-error --location --output desktop-render.py "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/checks/desktop-render.py"
           "$app/Contents/Resources/python/bin/python3" -B -u desktop-render.py "$app"
+
+  private-desktop:
+    if: >-
+      github.repository == 'byStayo/silver-bullet-support' &&
+      github.ref == 'refs/heads/codex/private-installer-checks-20261227' &&
+      github.actor == github.repository_owner &&
+      (inputs.scope == 'private-windows' || inputs.scope == 'private-mac')
+    runs-on: ${{ inputs.scope == 'private-windows' && 'windows-2025' || 'macos-15' }}
+    timeout-minutes: 25
+    steps:
+      - name: Check out only public test instructions
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/checks
+      - name: Verify the unpublished installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python .github/checks/draft-installer.py win
+          else
+            python3 .github/checks/draft-installer.py mac
+          fi
+      - name: Install and check the Windows application
+        id: library-ready
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = Join-Path $env:ProgramFiles 'Silver Bullet'
+          if (Test-Path $app) { throw 'A clean test machine is required' }
+          $installer = Join-Path $env:RUNNER_TEMP 'setup.exe'
+          $p = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'FAIL · setup' }
+          if ((Get-Item "$app\Silver Bullet.exe").VersionInfo.FileVersion -notlike '1.1.5*') { throw 'FAIL · application version' }
+          Write-Host 'PASS · fresh Windows install and version'
+      - name: Verify macOS trust and install the application
+        id: mac-ready
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          test "$(uname -m)" = arm64
+          codesign --verify --strict test.dmg &>/dev/null
+          xcrun stapler validate test.dmg &>/dev/null
+          spctl --assess --type open --context context:primary-signature test.dmg &>/dev/null
+          mkdir mounted Applications
+          hdiutil attach test.dmg -readonly -nobrowse -mountpoint "$PWD/mounted" &>/dev/null
+          trap 'hdiutil detach "$PWD/mounted" &>/dev/null' EXIT
+          test "$(readlink mounted/Applications)" = /Applications
+          ditto "mounted/Silver Bullet.app" "Applications/Silver Bullet.app"
+          hdiutil detach "$PWD/mounted" &>/dev/null
+          trap - EXIT
+          app="$PWD/Applications/Silver Bullet.app"
+          codesign --verify --deep --strict "$app" &>/dev/null
+          spctl --assess --type execute "$app" &>/dev/null
+          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = 1.1.5
+          echo 'PASS · signing, stapling, Gatekeeper, fresh Mac install and version'
+      - name: Check launch, import, temporary pairing, media access, restart and retention
+        shell: pwsh
+        run: |
+          if ($IsWindows) {
+            python .github/checks/installed-check.py desktop-smoke "$env:ProgramFiles\Silver Bullet"
+          } else {
+            python3 .github/checks/installed-check.py desktop-smoke "$env:RUNNER_TEMP/Applications/Silver Bullet.app"
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'FAIL · setup and restart' }
+      - name: Check same-name clips, linked libraries and revocation
+        if: "!cancelled() && runner.os == 'Windows' && steps.library-ready.outcome == 'success'"
+        shell: pwsh
+        run: |
+          python .github/checks/installed-check.py shared-library "$env:ProgramFiles\Silver Bullet"
+          if ($LASTEXITCODE -ne 0) { throw 'FAIL · linked libraries' }
+      - name: Check vision, color, edit frame, audio and originals
+        if: "!cancelled() && (steps.library-ready.outcome == 'success' || steps.mac-ready.outcome == 'success')"
+        shell: pwsh
+        run: |
+          if ($IsWindows) {
+            python .github/checks/installed-check.py desktop-render "$env:ProgramFiles\Silver Bullet"
+          } else {
+            python3 .github/checks/installed-check.py desktop-render "$env:RUNNER_TEMP/Applications/Silver Bullet.app"
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'FAIL · export' }
+      - name: Uninstall the Windows test copy
+        if: always() && runner.os == 'Windows' && steps.library-ready.outcome == 'success'
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:ProgramFiles 'Silver Bullet'
+          $p = Start-Process -FilePath "$app\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or (Test-Path "$app\Silver Bullet.exe")) { throw 'FAIL · uninstall' }
+          Write-Host 'PASS · uninstall'
