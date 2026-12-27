@@ -12,14 +12,14 @@ STAGE = 499709534
 FILES = {
     "check-w": ("input.sealed", 3139451, "29d5c92285ac595142070daec83e33ee7e38c608a3dfdbaefa08ce0405805501"),
     "mac117": ("desktop.dmg", 1311641766, "54b82c6b6fb0b218fb903154cae60a6aab15e97011001fe9197fc533f2565fb2"),
-    "check-i": ("input.sealed", 10136516, "100b19f3806e485b36594406d586a97e1df6baa766bc4fb4f3b2dbfd9f53ded5"),
+    "check-i": ("input.sealed", 2846228, "b04d4732a3330c5df1b569c63cd26d976c856070b3708a939ca48b69e42b3a2b"),
     "check-p": ("input.sealed", 13809573, "b04d46eb3927ac9519bc6f18673265c42cac90d2a4203c8af9e5b37bfd4ef3c0"),
     "win": ("setup.exe", 1471246684, "dc4e7862b89324eef56230013659b76a9f15c9fc50dabe4410a464b890b8d165"),
     "mac": ("test.dmg", 1316557024, "4cc57052a77d6df08d96dbcef0fec6d422a5c33751a699cff49cea46fdeacbf2"),
 }
 
 
-ALIASES = {"check-p": "check-p21", "check-i": "check-i29", "check-w": "check-w3"}
+ALIASES = {"check-p": "check-p21", "check-i": "check-i30", "check-w": "check-w3"}
 
 
 def read(path, binary=False):
@@ -92,6 +92,6 @@ if __name__ == "__main__":
         raise SystemExit("Manual support checks only")
     kind = sys.argv[1]
     download(kind)
-    # Only the on-device model suite uses the second verified installer.
-    if kind == "check-i" and ALIASES[kind] == "check-i17":
+    # Only the desktop export check needs the second verified installer.
+    if kind == "check-i" and ALIASES[kind] == "check-i30":
         download("mac117")
