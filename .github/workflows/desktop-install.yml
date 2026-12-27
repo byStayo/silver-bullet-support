@@ -6,7 +6,7 @@ on:
         type: choice
         description: Choose both platforms, one platform, or the Windows render check
         default: all
-        options: [all, windows, mac, render, private-windows, private-mac]
+        options: [all, windows, mac, render, private-windows, private-mac, private-playback, private-candidate]
 permissions:
   contents: read
 jobs:
@@ -121,7 +121,7 @@ jobs:
     if: >-
       github.repository == 'byStayo/silver-bullet-support' &&
       github.ref == 'refs/heads/codex/private-installer-checks-20261227' &&
-      github.actor == github.repository_owner &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
       (inputs.scope == 'private-windows' || inputs.scope == 'private-mac')
     runs-on: ${{ inputs.scope == 'private-windows' && 'windows-2025' || 'macos-15' }}
     # GitHub only exposes draft releases to a push-capable principal.
@@ -218,3 +218,64 @@ jobs:
           $p = Start-Process -FilePath "$app\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0 -or (Test-Path "$app\Silver Bullet.exe")) { throw 'FAIL · uninstall' }
           Write-Host 'PASS · uninstall'
+
+  controlled-tests:
+    if: >-
+      github.repository == 'byStayo/silver-bullet-support' &&
+      github.ref == 'refs/heads/codex/private-installer-checks-20261227' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      (inputs.scope == 'private-playback' || inputs.scope == 'private-candidate')
+    runs-on: macos-26
+    permissions:
+      contents: write
+    timeout-minutes: 42
+    steps:
+      - name: Check out public test instructions without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet
+          git fetch --quiet --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD -- .github/checks
+      - name: Verify the exact unpublished test kit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KIND: ${{ inputs.scope == 'private-playback' && 'check-p' || 'check-i' }}
+        run: python3 .github/checks/draft-installer.py "$KIND"
+      - name: Authenticate inputs
+        shell: bash
+        env:
+          CHECK_KEY: ${{ secrets.SB_CHECKS_1227_8D15 }}
+        run: |
+          set -eu
+          swift .github/checks/Envelope.swift open "$RUNNER_TEMP/input.sealed" "$RUNNER_TEMP/checks.zip" &>/dev/null
+          echo 'PASS · authenticated kit'
+      - name: Test playback or run the native build and regression suites
+        id: trial
+        shell: bash
+        run: python3 .github/checks/run-private.py
+      - name: Seal the private test receipt
+        id: seal
+        if: "!cancelled() && (steps.trial.outcome == 'success' || steps.trial.outcome == 'failure')"
+        shell: bash
+        env:
+          CHECK_KEY: ${{ secrets.SB_CHECKS_1227_8D15 }}
+        run: |
+          set -eu
+          swift .github/checks/Envelope.swift seal "$RUNNER_TEMP/trial/result.json" "$RUNNER_TEMP/checks-$GITHUB_RUN_ID.sealed" &>/dev/null
+          echo 'PASS · receipt protected'
+      - name: Confirm the encrypted receipt privately
+        if: "!cancelled() && steps.seal.outcome == 'success'"
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/checks/return-result.py
+      - name: Discard the temporary test files
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          test -n "$RUNNER_TEMP"
+          rm -rf -- "$RUNNER_TEMP/trial" "$RUNNER_TEMP/checks.zip" "$RUNNER_TEMP/input.sealed" "$RUNNER_TEMP/checks-$GITHUB_RUN_ID.sealed"
