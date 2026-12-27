@@ -15,6 +15,11 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
+      - name: Load the checks from the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/checks
       - name: Download and verify the packaged installer
         shell: pwsh
         run: |
@@ -24,9 +29,6 @@ jobs:
           curl.exe --fail --silent --show-error --location --output $target "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.1.5/$file"
           if ($LASTEXITCODE -ne 0) { throw 'Installer download failed' }
           if ((Get-FileHash $target -Algorithm SHA256).Hash -ne '04cb2deccd0e03e248e3d57639daed0f01df4207822ce8ec9d2af0604ea4a9ea') { throw 'Installer checksum mismatch' }
-          $script = Join-Path $env:RUNNER_TEMP 'smoke.py'
-          curl.exe --fail --silent --show-error --location --output $script "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_SHA/.github/checks/desktop-smoke.py"
-          if ($LASTEXITCODE -ne 0) { throw 'Check script missing' }
           Write-Host 'Verified installer SHA-256'
       - name: Install from scratch
         shell: pwsh
@@ -41,25 +43,21 @@ jobs:
         shell: pwsh
         run: |
           $root = "$env:ProgramFiles\Silver Bullet"
-          & "$root\python\python.exe" -B -u "$env:RUNNER_TEMP\smoke.py" "$root" 1.1.5
+          & "$root\python\python.exe" -B -u "$env:GITHUB_WORKSPACE\.github\checks\desktop-smoke.py" "$root" 1.1.5
           if ($LASTEXITCODE -ne 0) { throw 'App verification failed' }
       - name: Exercise linked libraries, remote video and unlinking
         if: inputs.scope != 'render'
         shell: pwsh
         run: |
           $root = "$env:ProgramFiles\Silver Bullet"
-          $script = Join-Path $env:RUNNER_TEMP 'shared-library.py'
-          curl.exe --fail --silent --show-error --location --output $script "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_SHA/.github/checks/shared-library.py"
-          if ($LASTEXITCODE -ne 0) { throw 'Library check script missing' }
+          $script = Join-Path $env:GITHUB_WORKSPACE '.github/checks/shared-library.py'
           & "$root\python\python.exe" -B -u $script "$root"
           if ($LASTEXITCODE -ne 0) { throw 'Sharing verification failed' }
       - name: Check local vision, color, cut timing and audio
         shell: pwsh
         run: |
           $root = "$env:ProgramFiles\Silver Bullet"
-          $script = Join-Path $env:RUNNER_TEMP 'desktop-render.py'
-          curl.exe --fail --silent --show-error --location --output $script "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_SHA/.github/checks/desktop-render.py"
-          if ($LASTEXITCODE -ne 0) { throw 'Render check script missing' }
+          $script = Join-Path $env:GITHUB_WORKSPACE '.github/checks/desktop-render.py'
           & "$root\python\python.exe" -B -u $script "$root"
           if ($LASTEXITCODE -ne 0) { throw 'Render verification failed' }
       - name: Reopen a library from the previous Windows release after updating
@@ -68,7 +66,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $root = "$env:ProgramFiles\Silver Bullet"
-          $script = Join-Path $env:RUNNER_TEMP 'smoke.py'
+          $script = Join-Path $env:GITHUB_WORKSPACE '.github/checks/desktop-smoke.py'
           $previous = Join-Path $env:RUNNER_TEMP 'previous.exe'
           $file = 'Silver-Bullet-Setup-1.1.1-Windows-x64.exe'
           curl.exe --fail --silent --show-error --location --output $previous "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.1.1/$file"
@@ -99,6 +97,11 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 35
     steps:
+      - name: Load the checks from the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/checks
       - name: Create a disposable library with the previous Mac release
         shell: bash
         run: |
@@ -118,8 +121,7 @@ jobs:
           app="$PWD/Applications/Silver Bullet.app"
           codesign --verify --deep --strict "$app"
           spctl --assess --type execute --verbose=2 "$app"
-          curl --fail --silent --show-error --location --output smoke.py "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/checks/desktop-smoke.py"
-          "$app/Contents/Resources/python/bin/python3" -B -u smoke.py "$app" 1.1.1 seed
+          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$app" 1.1.1 seed
       - name: Verify the public disk image, copy the app and eject the image
         shell: bash
         run: |
@@ -152,14 +154,12 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP"
           app="$PWD/Applications/Silver Bullet.app"
-          curl --fail --silent --show-error --location --output smoke.py "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/checks/desktop-smoke.py"
-          "$app/Contents/Resources/python/bin/python3" -B -u smoke.py "$app" 1.1.5 upgrade
-          "$app/Contents/Resources/python/bin/python3" -B -u smoke.py "$app" 1.1.5
+          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$app" 1.1.5 upgrade
+          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$app" 1.1.5
       - name: Check local color, cut timing and audio
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
           app="$PWD/Applications/Silver Bullet.app"
-          curl --fail --silent --show-error --location --output desktop-render.py "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/checks/desktop-render.py"
-          "$app/Contents/Resources/python/bin/python3" -B -u desktop-render.py "$app"
+          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-render.py" "$app"
