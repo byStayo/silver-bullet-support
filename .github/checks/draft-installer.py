@@ -10,17 +10,18 @@ import time
 REPO = "byStayo/silver-bullet-support"
 STAGE = 499709534
 FILES = {
+    "mac1227": ("review.dmg", 1314043857, "02570faba5bbbb50b44b894a1143e65cf9a55edef156d5f07af5289874234d81"),
     "win1227": ("setup.exe", 1471214724, "7f605925e8bdf900c03c512e343ed119d66b7e9ae961ab7f50d8fa4ae445882b"),
     "check-w": ("input.sealed", 36235, "c439bf378a116864f680957ae593ef3aaf144b453a948d4d11556ea0eebc8694"),
     "mac117": ("desktop.dmg", 1311641766, "54b82c6b6fb0b218fb903154cae60a6aab15e97011001fe9197fc533f2565fb2"),
-    "check-i": ("input.sealed", 10140799, "ba0a91d242c199e12a62e92190d6915436e869b81e4964095ddc517e2bc70061"),
+    "check-i": ("input.sealed", 39113, "cc31cfb264c48afbb8cc58d347fd1ca3fcde149319d48c72bc6659e235e0317d"),
     "check-p": ("input.sealed", 21413902, "eaf954806b6d5e5ae68859677e6a962cb84d563817b181ec810b805e5fd9eb3a"),
     "win": ("original.exe", 1471246684, "dc4e7862b89324eef56230013659b76a9f15c9fc50dabe4410a464b890b8d165"),
     "mac": ("test.dmg", 1316557024, "4cc57052a77d6df08d96dbcef0fec6d422a5c33751a699cff49cea46fdeacbf2"),
 }
 
 
-ALIASES = {"check-p": "check-p31", "check-i": "check-i47", "check-w": "check-w5"}
+ALIASES = {"check-p": "check-p31", "check-i": "check-i45", "check-w": "check-w5"}
 
 
 def read(path, binary=False):
@@ -94,5 +95,7 @@ if __name__ == "__main__":
     kind = sys.argv[1]
     download(kind)
     # Only the desktop export check needs the second verified installer.
-    if kind == "check-i" and ALIASES[kind] in ("check-i30", "check-i43"):
+    if kind == "check-i" and ALIASES[kind] in ("check-i30", "check-i43", "check-i45"):
         download("mac117")
+    if kind == "check-i" and ALIASES[kind] == "check-i45":
+        download("mac1227")
