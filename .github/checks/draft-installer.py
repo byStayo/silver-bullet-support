@@ -11,13 +11,13 @@ REPO = "byStayo/silver-bullet-support"
 STAGE = 499709534
 FILES = {
     "check-i": ("input.sealed", 10127919, "13c4e8765b916d9981ecfee2c34b8c6a0d86e1f1dc29f9af89cb81271960105f"),
-    "check-p": ("input.sealed", 13807289, "f8770adc55f15c3a8bb26c35ba83988c80a890f84f8cfd11087cf463987e56b1"),
+    "check-p": ("input.sealed", 21410164, "b071050baceabf7fa4081a771a748b95883a75eaf0af687616b89ff48db52876"),
     "win": ("setup.exe", 1471246684, "dc4e7862b89324eef56230013659b76a9f15c9fc50dabe4410a464b890b8d165"),
     "mac": ("test.dmg", 1316557024, "4cc57052a77d6df08d96dbcef0fec6d422a5c33751a699cff49cea46fdeacbf2"),
 }
 
 
-ALIASES = {"check-p": "check-p3", "check-i": "check-i"}
+ALIASES = {"check-p": "check-p4", "check-i": "check-i"}
 
 
 def read(path, binary=False):
