@@ -243,7 +243,8 @@ def packet(ffmpeg):
 
 
 def check(base, clip, review=False):
-    import webview
+    if sys.platform != "darwin":
+        import webview
     if sys.platform == "win32":
         import ctypes
         loader = Path(webview.__file__).parent / "lib/runtimes/win-x64/native/WebView2Loader.dll"
@@ -265,26 +266,33 @@ def check(base, clip, review=False):
         url = base + "/static/subject-editor.html"
         script = TRIAL.replace("MOVIE_BASE64", base64.b64encode(clip.read_bytes()).decode("ascii"))
 
-    class Verdict:
-        def result(self, state):
-            result.append(state)
-            finished.set()
+    if sys.platform == "darwin":
+        import json, subprocess
+        native = Path(__file__).with_name("mac-window")
+        payload = json.dumps(dict(url=url,script=script)).encode("utf-8")
+        response = subprocess.run([str(native)],input=payload,stdout=subprocess.PIPE,timeout=175,check=True)
+        result = json.loads(response.stdout)
+    else:
+        class Verdict:
+            def result(self, state):
+                result.append(state)
+                finished.set()
 
-    def loaded():
-        win.run_js(script)
+        def loaded():
+            win.run_js(script)
 
-    def finish():
-        finished.wait(145)
-        win.destroy()
+        def finish():
+            finished.wait(145)
+            win.destroy()
 
-    webview.settings["ALLOW_FILE_URLS"] = False
-    webview.settings["ALLOW_DOWNLOADS"] = True
-    win = webview.create_window(
-        "Silver Bullet editor check", url,
-        js_api=Verdict(), width=700, height=740,
-    )
-    win.events.loaded += loaded
-    webview.start(finish, private_mode=True)
+        webview.settings["ALLOW_FILE_URLS"] = False
+        webview.settings["ALLOW_DOWNLOADS"] = True
+        win = webview.create_window(
+            "Silver Bullet editor check", url,
+            js_api=Verdict(), width=700, height=740,
+        )
+        win.events.loaded += loaded
+        webview.start(finish, private_mode=True)
     if sys.argv[3:]==["carousel"]:
         if len(result)!=1 or not isinstance(result[0],dict):
             allowed = ("card","open","preview","choices","save","return")+tuple("save-"+str(i) for i in range(-1,14))
