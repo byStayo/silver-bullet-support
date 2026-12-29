@@ -23,6 +23,9 @@
     Object.assign(stateInfo,{source:Boolean(movie?.getAttribute("src")),saved:new URL(location.href).searchParams.has('id'),
       network:movie?.networkState,ready:movie?.readyState,width:innerWidth,height:innerHeight,
       overlay:Boolean(visible($("#overlay"))),play:Boolean(visible($("#play"))),video:Boolean(visible(movie)),
+      h264:!!movie?.canPlayType('video/mp4; codecs="avc1.42E01E"'),
+      aac:!!movie?.canPlayType('audio/mp4; codecs="mp4a.40.2"'),vp9:!!movie?.canPlayType('video/webm; codecs="vp9"'),
+      code:['DEMUXER_ERROR_COULD_NOT_OPEN','DEMUXER_ERROR_NO_SUPPORTED_STREAMS','PIPELINE_ERROR_DECODE','MEDIA_ELEMENT_ERROR','PIPELINE_ERROR_NETWORK','DECODER_ERROR_NOT_SUPPORTED','DEMUXER_ERROR_COULD_NOT_PARSE','MEDIA_ERR_SRC_NOT_SUPPORTED'].findIndex(v=>movie?.error?.message?.includes(v)),
       error:movie?.error?.code||0,ended:Boolean(movie?.ended),paused:Boolean(movie?.paused),videoHidden:Boolean(movie?.hidden),
       current:Number(movie?.currentTime||0),seconds:Number(movie?.duration||0),ms:Date.now()-Number(ui.getItem('requestTime'))});
     return stateInfo;
@@ -70,6 +73,14 @@
       }
       stateInfo.readyMs=Date.now()-Number(ui.getItem('requestTime'));
       if(stateInfo.status!==2)throw Error("timeout");
+      const media=await until(()=>$("#movie")?.getAttribute("src"),24);
+      const target=new URL(media,location.href);
+      if(target.origin!==location.origin||!/^\/media\/cut-room\/[0-9a-f]{18}\/movie\.mp4$/.test(target.pathname))throw Error("render");
+      const seek=await fetch(target,{headers:{Range:"bytes=0-31"}});
+      stateInfo.range=seek.status;
+      stateInfo.mp4=seek.headers.get("Content-Type")?.includes("video/mp4")===true;
+      stateInfo.ftyp=new TextDecoder().decode((await seek.arrayBuffer()).slice(4,8))==="ftyp";
+      stateInfo.seek=seek.headers.get('Content-Range')?.startsWith('bytes 0-31/')===true;
       const movie=await until(()=>{
         if($('#empty [data-act=retry]'))throw Error("render");
         const v=$("#movie");
@@ -84,6 +95,10 @@
       const url=new URL(movie.currentSrc);
       if(url.origin!==location.origin||!/^\/media\/cut-room\/[0-9a-f]{18}\/movie\.mp4$/.test(url.pathname))throw Error("render");
       if(!movie.paused)await until(()=>movie.ended,45);
+      const select=$("#tl-sound"),button=select.getBoundingClientRect(),speaker=$(".tl-listen span").getBoundingClientRect();
+      stateInfo.widthOK=button.height>=44&&getComputedStyle(select).appearance==="none"&&
+          (innerWidth<=760||button.left+parseFloat(getComputedStyle(select).paddingLeft)>speaker.right);
+      if(!stateInfo.widthOK)throw Error("overflow");
       const plays=[];
       for(let n=1;n<=2;n++){
         const q=movie.getVideoPlaybackQuality(),samples=[];

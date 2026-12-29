@@ -111,7 +111,7 @@ def open_window(base, entry, script=TOUR, timeout=180):
     outcome=result[0]
     if not outcome.get("ok"):
         state=outcome.get("stateInfo",{})
-        print("Native player observations", {k:v for k,v in state.items() if k in ("source","saved","network","ready","status","width","height","overlay","play","video","error","ended","step","seconds","statusCode","paused","videoHidden","playing","current","playingTime","readyMs","ms") and type(v) in (bool,int,float)},flush=True)
+        print("Native player observations", {k:v for k,v in state.items() if k in ("source","saved","network","ready","status","width","height","overlay","play","video","error","ended","step","seconds","statusCode","paused","videoHidden","playing","current","playingTime","readyMs","ms","h264","aac","vp9","code","range","mp4","ftyp","widthOK","seek","decodeOK") and type(v) in (bool,int,float)},flush=True)
         phase=outcome.get("step")
         status=outcome.get("reason")
         if phase not in ("make","library","footage","settings","return","cleared","group","pick","render","replay1","replay2","preview"):phase="other"

@@ -78,7 +78,7 @@ def digest(path):
 manifest=json.loads((program/"app-files.json").read_bytes())
 common={k:v for k,v in manifest["files"].items() if not k.startswith("tools/inspo-runtime/")}
 assert len(common)==622 and len(manifest["files"])==624 and manifest["version"]=="1.2.3"
-assert hashlib.sha256(json.dumps(dict(files=common,version="1.2.3"),sort_keys=True).encode()).hexdigest()=="b39f50eeff162ea92f7ebf157d421a747dbaf0941c3d0c724d827f21dc79ff59"
+assert hashlib.sha256(json.dumps(dict(files=common,version="1.2.3"),sort_keys=True).encode()).hexdigest()=="76e53ea3395df1e019fce92eca0377159fd485bb5b3ccbc63fa43e61243ee117"
 assert all(digest(program/n)==v for n,v in manifest["files"].items())
 print('Verified the 624 program files of 1.2.3, including the 622 common files.',flush=True)
 def wait(fn,t,what):
@@ -135,6 +135,15 @@ def inspect_movie(result):
     assert seek.status_code==206 and seek.content==r.content[21:56]
     return r.content
 def log_diagnostics():
+    try:
+        movies=[p for p in data.rglob("movie.mp4") if p.is_file() and p.parent.name and re.fullmatch('[0-9a-f]{18}',p.parent.name)]
+        for p in movies[:2]:
+            info=json.loads(subprocess.check_output([str(probe),"-v","error","-count_frames","-show_entries","stream=codec_name,pix_fmt,profile,level,width,height,nb_read_frames","-of","json",str(p)],timeout=30))
+            print("Verified output streams",info['streams'],p.stat().st_size,flush=True)
+            path="/media/cut-room/"+p.parent.name+"/movie.mp4"
+            r=c.get(base+path,timeout=25)
+            print("Rendered movie retrieval",r.status_code,r.headers.get("Content-Type"),r.content==p.read_bytes(),flush=True)
+    except Exception as e:print('Output check unavailable',type(e).__name__,flush=True)
     try:
         db=studio/"data/studio.sqlite"
         with contextlib.closing(sqlite3.connect(db.resolve().as_uri()+"?mode=ro",uri=True)) as status:
