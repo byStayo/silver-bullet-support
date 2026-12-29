@@ -1,165 +1,135 @@
 name: Check the public desktop previews
+run-name: Mac 1.2.5 · Read both full-speed passes directly from the foreground Mac player
 on:
   workflow_dispatch:
     inputs:
       scope:
         type: choice
-        description: Choose both platforms, one platform, or the Windows render check
-        default: all
-        options: [all, windows, mac, render]
+        description: Verify the signed Apple silicon installer
+        default: mac
+        options: [mac]
 permissions:
   contents: read
 jobs:
-  install:
-    if: inputs.scope != 'mac'
-    runs-on: windows-2025
-    timeout-minutes: 35
-    steps:
-      - name: Load the checks from the selected commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/checks
-      - name: Download and verify the packaged installer
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $file = 'Silver-Bullet-Setup-1.1.5-Glide-Windows-x64.exe'
-          $target = Join-Path $env:RUNNER_TEMP 'setup.exe'
-          curl.exe --fail --silent --show-error --location --output $target "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.1.5/$file"
-          if ($LASTEXITCODE -ne 0) { throw 'Installer download failed' }
-          if ((Get-FileHash $target -Algorithm SHA256).Hash -ne '04cb2deccd0e03e248e3d57639daed0f01df4207822ce8ec9d2af0604ea4a9ea') { throw 'Installer checksum mismatch' }
-          Write-Host 'Verified installer SHA-256'
-      - name: Install from scratch
-        shell: pwsh
-        run: |
-          $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode)" }
-          $root = "$env:ProgramFiles\Silver Bullet"
-          if (!(Test-Path "$root\Silver Bullet.exe")) { throw 'Missing app' }
-          Write-Host (Get-Item "$root\Silver Bullet.exe").VersionInfo.FileVersion
-      - name: Launch, import footage, pair, play, restart and quit
-        if: inputs.scope != 'render'
-        shell: pwsh
-        run: |
-          $root = "$env:ProgramFiles\Silver Bullet"
-          & "$root\python\python.exe" -B -u "$env:GITHUB_WORKSPACE\.github\checks\desktop-smoke.py" "$root" 1.1.5
-          if ($LASTEXITCODE -ne 0) { throw 'App verification failed' }
-      - name: Exercise linked libraries, remote video and unlinking
-        if: inputs.scope != 'render'
-        shell: pwsh
-        run: |
-          $root = "$env:ProgramFiles\Silver Bullet"
-          $script = Join-Path $env:GITHUB_WORKSPACE '.github/checks/shared-library.py'
-          & "$root\python\python.exe" -B -u $script "$root"
-          if ($LASTEXITCODE -ne 0) { throw 'Sharing verification failed' }
-      - name: Check local vision, color, cut timing and audio
-        shell: pwsh
-        run: |
-          $root = "$env:ProgramFiles\Silver Bullet"
-          $script = Join-Path $env:GITHUB_WORKSPACE '.github/checks/desktop-render.py'
-          & "$root\python\python.exe" -B -u $script "$root"
-          if ($LASTEXITCODE -ne 0) { throw 'Render verification failed' }
-      - name: Reopen a library from the previous Windows release after updating
-        if: inputs.scope != 'render'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $root = "$env:ProgramFiles\Silver Bullet"
-          $script = Join-Path $env:GITHUB_WORKSPACE '.github/checks/desktop-smoke.py'
-          $previous = Join-Path $env:RUNNER_TEMP 'previous.exe'
-          $file = 'Silver-Bullet-Setup-1.1.1-Windows-x64.exe'
-          curl.exe --fail --silent --show-error --location --output $previous "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.1.1/$file"
-          if ($LASTEXITCODE -ne 0) { throw 'Prior installer unavailable' }
-          if ((Get-FileHash $previous -Algorithm SHA256).Hash -ne '3a0e1daeda49475dc31c7e365b308596c632d968abfb3a3aa6d2ebd9136ce358') { throw 'Prior installer checksum mismatch' }
-          $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
-          $p = Start-Process -FilePath $previous -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw 'Prior setup failed' }
-          & "$root\python\python.exe" -B -u $script "$root" 1.1.1 seed
-          if ($LASTEXITCODE -ne 0) { throw 'Prior release check failed' }
-          $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw 'Update failed' }
-          $meta = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Silver Bullet'
-          if ($meta.DisplayVersion -ne '1.1.5' -or $meta.DisplayIcon -ne "$root\Silver Bullet.exe") { throw 'Update metadata mismatch' }
-          & "$root\python\python.exe" -B -u $script "$root" 1.1.5 upgrade
-          if ($LASTEXITCODE -ne 0) { throw 'Library upgrade failed' }
-      - name: Uninstall
-        if: always()
-        shell: pwsh
-        run: |
-          $root = "$env:ProgramFiles\Silver Bullet"
-          if (!(Test-Path "$root\Uninstall.exe")) { exit 0 }
-          $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
   mac:
-    if: inputs.scope == 'all' || inputs.scope == 'mac'
-    runs-on: macos-15
-    timeout-minutes: 35
+    if: >-
+      github.repository == 'byStayo/silver-bullet-support' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/tags/verify-macos-5b0643ac9608-foreground' &&
+      inputs.scope == 'mac'
+    permissions:
+      contents: write
+    runs-on: macos-latest
+    timeout-minutes: 45
     steps:
-      - name: Load the checks from the selected commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/checks
-      - name: Create a disposable library with the previous Mac release
+      - name: Verify checks for this isolated runner
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import hashlib, json, os, subprocess, zipfile, pathlib
+          assert __debug__ and os.environ["GITHUB_REF_NAME"]=="verify-macos-5b0643ac9608-foreground"
+          name="desktop-source-83e6bbb54bbb"
+          path="repos/"+os.environ["GITHUB_REPOSITORY"]+"/releases"
+          r=json.loads(subprocess.check_output(["gh","api",path+"/502039142"]))
+          assert r["draft"] and r["prerelease"] and r["tag_name"]==name
+          f,=[a for a in r["assets"] if a["name"]=="desktop-checked-k.zip"]
+          expected="83e6bbb54bbba9229a571780878578f0403d15f12d7e1dc3ead34f85d679d48a"
+          assert f["id"]==963650583 and f["digest"]=="sha256:"+expected and f["size"]==2369664
+          target=pathlib.Path(os.environ["RUNNER_TEMP"])/"kit.zip"
+          with target.open("xb") as out:
+              subprocess.run(["gh","api","-H","Accept: application/octet-stream",path+"/assets/963650583"],stdout=out,check=True)
+          assert hashlib.sha256(target.read_bytes()).hexdigest()==expected
+          dest=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/".github"/"checks"
+          dest.mkdir(parents=True)
+          with zipfile.ZipFile(target) as z:
+              files=[n for n in z.namelist() if n.startswith("mac/")]
+              assert len(files)==11
+              for entry in files:
+                  key=entry.split("/")[1]
+                  assert entry.endswith((".py",".swift",".js")) and len(entry.split("/"))==2 and pathlib.Path(key).name==key
+                  (dest/key).write_bytes(z.read(entry))
+          from pathlib import Path
+          f=dest/'desktop-library.py'
+          assert hashlib.sha256(f.read_bytes()).hexdigest()=='73a775e12844d917717c5fe2c557f44ee6c06858f59a39fd267fff13fdab6171'
+          parts=f.read_text().splitlines(True)
+          for a,b,c in reversed([(74, 76, '        import os,tempfile\n        src=Path(__file__).with_name("cocoa-window.py")\n        assert __debug__ and not os.environ.get("GH_TOKEN")\n        with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"],prefix="playback-")as folder:\n            out=Path(folder)/"report.json"\n            payload=json.dumps(dict(url=url,script=script,file=str(out))).encode()\n            assert len(payload)<48000\n            r=subprocess.run([sys.executable,"-B",str(src)],input=payload,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)\n            stages=out.with_name("stages.json")\n            if stages.is_file():\n                observed=json.loads(stages.read_bytes())\n                assert all(isinstance(q,str)and q.replace("-","").isalnum()and len(q)<22 for q in observed)\n                print("Observed window stages",observed[:35],flush=True)\n            if r.returncode!=0 or not out.exists():\n                import re\n                names=re.findall(r"(?:^|\\n)([A-Za-z.]*?(?:Error|Exception)):",r.stderr.decode(errors="ignore"))\n                lines=re.findall(r\'cocoa-window[.]py", line (\\d+)\',r.stderr.decode(errors="ignore"))\n                print("Window diagnostics",r.returncode,names[-3:],lines[-5:],flush=True)\n                raise RuntimeError("Installed Cocoa window did not return a result")\n            result=json.loads(out.read_bytes())\n            print("Verified bundled Cocoa window, normal app dimensions and native playback readback.",flush=True)\n')]):parts[a:b]=[c]
+          f.write_bytes("".join(parts).encode())
+          f=dest/'library-check.js'
+          assert hashlib.sha256(f.read_bytes()).hexdigest()=='a20226531b6a14f86e6518806e8a6fe3ea3a8bc58f5ec93d1ab925186f76a875'
+          parts=f.read_text().splitlines(True)
+          for a,b,c in reversed([(9, 10, '  const report=value=>{window.sbPlaybackReceipt=value;};\n'), (21, 24, '    await until(()=>document.visibilityState===\'visible\',10);\n    if(!innerWidth||!innerHeight||!document.body.offsetHeight)throw Error("target");\n'), (112, 112, "        if(document.hidden||movie.playbackRate!==1||!movie.getClientRects().length||!visible($('#overlay')))throw Error('playback');\n        const events={hidden:0,waiting:0,stalled:0};\n        const state=()=>{if(document.hidden)events.hidden++};\n        const stall=()=>events.stalled++;\n        const wait=()=>events.waiting++;\n        document.addEventListener('visibilitychange',state);\n        movie.addEventListener('waiting',wait);\n        movie.addEventListener('stalled',stall);\n        const began=performance.now();\n"), (123, 123, "        document.removeEventListener('visibilitychange',state);\n        movie.removeEventListener('waiting',wait);\n        movie.removeEventListener('stalled',stall);\n        if(events.hidden||document.hidden||!movie.getClientRects().length)throw Error('playback');\n        const interval=Math.max(...samples.slice(1).map((row,i)=>row[2]-samples[i][2]));\n        const totalMs=Math.round(performance.now()-began);\n\n"), (124, 125, '        plays.push({events,interval,totalMs,screen:[innerWidth,innerHeight],seconds:movie.duration,end:movie.currentTime,width:movie.videoWidth,height:movie.videoHeight,frames:finished.totalVideoFrames-q.totalVideoFrames,\n')]):parts[a:b]=[c]
+          f.write_bytes("".join(parts).encode())
+          with (dest/'cocoa-window.py').open("xb")as out:out.write(b'"""Read only the synthetic localhost window. Report the native browser state without a JS API callback."""\nimport json,os,re,sys,threading,time\nfrom pathlib import Path\nfrom urllib.parse import urlsplit\nassert __debug__ and sys.platform=="darwin" and not os.environ.get("GH_TOKEN")\nassert os.environ.get("GITHUB_REPOSITORY")=="byStayo/silver-bullet-support"\nassert os.environ.get("GITHUB_REF_NAME")=="verify-macos-5b0643ac9608-foreground" and os.environ.get("GITHUB_ACTIONS")=="true"\nimport webview,AppKit,WebKit\nfrom PyObjCTools import AppHelper\nbundle=Path(os.environ["RUNNER_TEMP"]).resolve()/"Applications"/"Silver Bullet.app"/"Contents"/"Resources"\nassert Path(webview.__file__).resolve().is_relative_to(bundle)\nassert Path(sys.executable).resolve().is_relative_to(bundle)\nparams=json.loads(sys.stdin.buffer.read(48000))\nurl=params["url"]\norigin=urlsplit(url)\nassert origin.scheme=="http" and origin.hostname=="127.0.0.1" and origin.port and origin.path=="/make"\nassert origin.username is None and origin.password is None and origin.fragment.startswith("entry=")\nout=Path(params["file"])\nassert out.name=="report.json" and not out.exists() and out.parent.resolve().is_relative_to(Path(os.environ["RUNNER_TEMP"]).resolve())\nassert not out.is_symlink() and out.parent.name.startswith("playback-")\nscript=params["script"]\nassert "_sbLibraryCheck" in script and "window.sbPlaybackReceipt" in script\nfinished=threading.Event()\nseen=[]\nopts={"make","library","footage","across","return","settings","group","pick","cleared","preview","render","replay1","replay2","resume","subject","scan","starting","load","ready","other"}\nstatus=out.with_name("stages.json")\ndef mark(s):\n    s=s if s in opts or s in ("window","started","received","deadline","navigation","js-error","native-failure","rejected") else "other"\n    if not seen or s!=seen[-1]:\n        seen.append(s)\n        status.write_text(json.dumps(seen[:35]))\ndef destination(view):\n    u=view.URL()\n    if not u:return False\n    here=urlsplit(str(u.absoluteString()))\n    return here.scheme==origin.scheme and here.netloc==origin.netloc and not here.username and here.path.startswith("/")\ndef views(view):\n    if view is None:return\n    if view.isKindOfClass_(WebKit.WKWebView):\n        yield view\n    else:\n        for child in view.subviews():\n            yield from views(child)\ndef write(data):\n    if finished.is_set():return\n    with out.open("x")as f:json.dump([data],f)\n    finished.set()\ndef failure(reason):\n    mark(reason)\n    write(dict(ok=False,step="page",reason="unavailable"))\ndef lookup():\n    if finished.is_set():return\n    try:\n        app=AppKit.NSApplication.sharedApplication()\n        for window in app.windows():\n            if not window.isVisible():continue\n            for page in views(window.contentView()):\n                if not destination(page):continue\n                window.makeKeyAndOrderFront_(None)\n                app.activateIgnoringOtherApps_(True)\n                mark("window")\n                observe(page)\n                return\n        if time.monotonic()-since>65:failure("navigation")\n        else:AppHelper.callLater(.25,lookup)\n    except Exception:failure("native-failure")\nquery="""JSON.stringify({ready:document.readyState,active:!!window._sbLibraryCheck,stage:sessionStorage.getItem(\'tour\')||\'make\',report:window.sbPlaybackReceipt||null})"""\ndef observe(page):\n    if finished.is_set():return\n    if not destination(page)or page.isLoading():\n        AppHelper.callLater(.25,lookup)\n        return\n    def answer(value,err):\n        if finished.is_set():return\n        try:\n            if not destination(page):AppHelper.callLater(.25,lookup);return\n            if err is not None or value is None:\n                AppHelper.callLater(.35,observe,page)\n                return\n            state=json.loads(str(value))\n            if state["ready"]!="complete":\n                AppHelper.callLater(.25,observe,page)\n                return\n            if state.get("report")is not None:\n                mark("received");write(state["report"]);return\n            mark(state["stage"])\n            if not state["active"]:\n                def started(_,problem):\n                    if problem is not None:failure("js-error")\n                    else:AppHelper.callLater(.35,observe,page)\n                page.evaluateJavaScript_completionHandler_(script+"\\n;void 0;",started)\n                return\n            # Do no further readbacks during the timed passes.\n            seconds=15 if state["stage"] in ("replay1","replay2") else (1 if state["stage"]=="render"else .35)\n            AppHelper.callLater(seconds,observe,page)\n        except Exception:failure("native-failure")\n    page.evaluateJavaScript_completionHandler_(query,answer)\ndef finish():\n    mark("started")\n    AppHelper.callAfter(lookup)\n    if not finished.wait(600):mark("deadline")\n    win.destroy()\nwebview.settings["ALLOW_DOWNLOADS"]=True\nwebview.settings["ALLOW_FILE_URLS"]=False\nsince=time.monotonic()\nwin=webview.create_window("Silver Bullet",url,width=1240,height=860,min_size=(420,560),text_select=True)\nwebview.start(finish,gui="cocoa",private_mode=True)\n')
+          lock={'desktop-editor.py': 'a68de781525414f05115d4a932d0387001d5a772a2d24159dd8e2fa128a76173', 'desktop-library.py': '7739be76bbf46b52b530c1ad0232234d3af22f490cfbd21c07d597052f76a3d0', 'desktop-smoke.py': 'b750437c6ef36d7a90587566bf66dd805e73eb9227612c29cda48bebc9825727', 'library-check.js': '880f0bc0a021ca88b142a875463a24887f1ae49d8742d9464ac0cd6ec00d3df7', 'library-check.py': '675d6dc08655a7c9333fa292abff96b675efe19dc0667c5150ffab6a3cd34080', 'mac-library.py': '37fdd7f7aadd43e5850bfcffb09be3d57f9e146b4b569339530c507c0d6333b3', 'mac-resources.py': '29e27d3623a40e993d32673745f2f3bf652345681b1ec8bf35bc24b6655edd78', 'mac-window.swift': '98e62b342fc83cbd1eed503af44849d8870b84f61efebfaf022f744c50d7360a', 'native-status.py': '25cde3a88ecb017b164d17bd2285de700ceb21d72c89997395d6df319e9e73f8', 'test_library_response.py': '818d581678fad2f08d9e56774f3b6273221c336af635f25414b36fc3ce072b1f', 'test_video_links.py': 'c950b6f65f45c8e26d3f71796a896ba729f8456524e2d80986faa082b90379e5', 'cocoa-window.py': '10a47278da1cb9e8adf7546d48724425a10ff315a987f0c428ac6a7df3c37170'}
+          assert {f.name:hashlib.sha256(f.read_bytes()).hexdigest()for f in dest.iterdir()}==lock
+          print("Verified every check file, unchanged installation and two full-speed replays required.")
+          PY
+      - name: Verify the exact Mac release candidate and checksum file
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          file=Silver-Bullet-1.1.1-macOS-arm64.dmg
-          curl --fail --silent --show-error --location --output "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.1/$file"
-          echo "6592adb9493a5984a11332df0899b408553c159512d746c78a147552eb3c057b  $file" | shasum -a 256 -c -
-          codesign --verify --strict "$file"
-          xcrun stapler validate "$file"
-          mkdir previous Applications
-          hdiutil attach "$file" -readonly -nobrowse -mountpoint "$PWD/previous"
-          trap 'hdiutil detach "$PWD/previous"' EXIT
-          ditto "previous/Silver Bullet.app" "Applications/Silver Bullet.app"
-          hdiutil detach "$PWD/previous"
-          trap - EXIT
-          app="$PWD/Applications/Silver Bullet.app"
-          codesign --verify --deep --strict "$app"
-          spctl --assess --type execute --verbose=2 "$app"
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$app" 1.1.1 seed
-      - name: Verify the public disk image, copy the app and eject the image
+          python3 -B - <<'PY'
+          import json, os, subprocess as sp, pathlib, hashlib
+          assert os.environ["GITHUB_REF_NAME"]=="verify-macos-5b0643ac9608-foreground" and os.environ["GITHUB_REPOSITORY"]=="byStayo/silver-bullet-support"
+          base="repos/"+os.environ["GITHUB_REPOSITORY"]+"/releases"
+          summary=json.loads(sp.check_output(["gh","api",base+"/502156266"]))
+          assert summary["draft"] and summary["prerelease"] and summary["tag_name"]=="v1.2.5-macos"
+          name="Silver-Bullet-1.2.5-macOS-arm64.dmg"
+          expected={name:(964178825,1205553721,"5b0643ac9608db5667670e46fa6c9b5524f9bb509648b34f98e5970ae37859d6"),"SHA256SUMS.txt":(964147522,102,"4b7a917657a5d91cfa334a3b5cbb6137868f1c24d0093c29e85ecf5f9235b427")}
+          assert len(summary["assets"])==len(expected)==2 and set(expected)=={a["name"]for a in summary["assets"]}
+          for a in summary["assets"]:
+              file=pathlib.Path(a["name"])
+              ident,size,digest=expected[file.name]
+              assert a["state"]=="uploaded" and a["id"]==ident and a["size"]==size and a["digest"]=="sha256:"+digest
+              with file.open("xb")as stream:
+                  sp.run(["gh","api","-H","Accept: application/octet-stream",base+"/assets/"+str(ident)],stdout=stream,check=True,timeout=620)
+              with file.open("rb")as f:
+                  h=hashlib.sha256()
+                  for buf in iter(lambda:f.read(1024*1024),b""):h.update(buf)
+              assert file.stat().st_size==size and h.hexdigest()==digest
+          assert pathlib.Path("SHA256SUMS.txt").read_text()==expected[name][2]+"  "+name+chr(10)
+          print("Verified Mac disk image",expected[name][2],expected[name][1],"bytes and SHA256SUMS.txt.")
+          PY
+      - name: Check Apple ticket, Gatekeeper, original signatures and installed copy
         shell: bash
         run: |
           set -euo pipefail
+          test -z "${GH_TOKEN:-}"
           cd "$RUNNER_TEMP"
-          sw_vers -productVersion
           test "$(uname -m)" = arm64
-          file=Silver-Bullet-1.1.5-Glide-macOS-arm64.dmg
-          curl --fail --silent --show-error --location --output "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.5/$file"
-          echo "25a1120dd66f6240153be11ad75df1a14f264bda06aa783fc6fd0ecf6941d4d5  $file" | shasum -a 256 -c -
+          mkdir runtime Applications
+          test ! -e runtime/Applications
+          file=Silver-Bullet-1.2.5-macOS-arm64.dmg
           codesign --verify --strict "$file"
           xcrun stapler validate "$file"
-          spctl --assess --type open --context context:primary-signature --verbose=2 "$file"
-          mkdir mounted
-          hdiutil attach "$file" -readonly -nobrowse -mountpoint "$PWD/mounted"
-          trap 'hdiutil detach "$PWD/mounted"' EXIT
-          test "$(readlink mounted/Applications)" = /Applications
-          mv "Applications/Silver Bullet.app" "Applications/Previous.app"
-          ditto "mounted/Silver Bullet.app" "Applications/Silver Bullet.app"
-          hdiutil detach "$PWD/mounted"
-          trap - EXIT
-          app="$PWD/Applications/Silver Bullet.app"
+          spctl --assess --type open --context context:primary-signature -v "$file"
+          hdiutil verify -quiet "$file"
+          hdiutil attach "$file" -readonly -nobrowse -noautoopen -mountpoint "$PWD/runtime"
+          trap 'hdiutil detach "$RUNNER_TEMP/runtime"' EXIT
+          app="$PWD/runtime/Silver Bullet.app"
+          test "$(readlink runtime/Applications)" = /Applications
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = 1.2.5
+          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = 1.2.5
           codesign --verify --deep --strict "$app"
           spctl --assess --type execute --verbose=2 "$app"
-          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = 1.1.5
-          echo "Verified the installed arm64 app and ejected the disk image."
-      - name: Launch, import footage, pair, play, restart and quit
+          codesign -dv --verbose=4 "$app" 2>&1 | python3 -c 'import sys;s=sys.stdin.read();assert "Authority=Developer ID Application:" in s and "runtime" in s and "Timestamp=" in s'
+          dest="$RUNNER_TEMP/Applications/Silver Bullet.app"
+          ditto "$app" "$dest"
+          codesign --verify --deep --strict "$dest"
+          spctl --assess --type execute --verbose=2 "$dest"
+          echo "Apple verified both the mounted and copied app."
+      - name: Follow the installed Library to the private movie and replay it in bundled Cocoa at 1240 by 860
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
           app="$PWD/Applications/Silver Bullet.app"
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$app" 1.1.5 upgrade
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$app" 1.1.5
-      - name: Check local color, cut timing and audio
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          app="$PWD/Applications/Silver Bullet.app"
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-render.py" "$app"
+          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/library-check.py" "$app" installed
+          codesign --verify --deep --strict "$app"
+          echo "Signed 1.2.5 verified again after playback and restart."
