@@ -1,71 +1,42 @@
-"""Read a pinned desktop artifact in an owner-dispatched installer check."""
-import hashlib,json,os,sys,subprocess
+"""Open the verified preview with a separate standard Windows user on a disposable hosted runner."""
+import ctypes
+import os
 from pathlib import Path
-from urllib.request import urlopen
+import subprocess
+import sys
+import tempfile
 
-repo="byStayo/silver-bullet-support"
-temp=Path(os.environ["RUNNER_TEMP"]).resolve()
-assert __debug__ and os.environ["GITHUB_REPOSITORY"].lower()==repo.lower()
-assert os.environ["GITHUB_ACTOR"].lower()==os.environ["GITHUB_TRIGGERING_ACTOR"].lower()=="bystayo"
-kind=sys.argv[1]
-tag='v1.2.3-mac' if kind in ('mac','published-mac') else 'v1.2.3'
-def digest(p):
-    h=hashlib.sha256()
-    with p.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024*1024), b""):h.update(chunk)
-    return h.hexdigest()
-def api(path,**options):
-    return subprocess.check_output(["gh","api","repos/"+repo+path],**options)
-def candidate():
-    drafts=json.loads(api("/releases?per_page=100"))
-    matches=[r for r in drafts if r["tag_name"]==tag and r["draft"] and r["prerelease"]]
-    assert len(matches)==1 and matches[0]['target_commitish']==os.environ["GITHUB_SHA"]
-    return matches[0]
-def draft_file(asset,out):
-    with out.open("xb") as f:
-        subprocess.run(["gh","api","-H","Accept: application/octet-stream","repos/"+repo+"/releases/assets/"+str(asset["id"])],stdout=f,check=True,timeout=560)
-    assert out.stat().st_size==asset["size"] and "sha256:"+digest(out)==asset["digest"]
-win="Silver-Bullet-Setup-1.2.3-Windows-x64.exe"
-mac="Silver-Bullet-1.2.3-macOS-arm64.dmg"
-if kind=="prepare":
-    release=candidate()
-    ready=[a for a in release["assets"] if a["name"]==win]
-    if ready:
-        assert len(ready)==1 and ready[0]["state"]=="uploaded"
-        draft_file(ready[0],temp/"setup.exe")
-        print("Reusing the exact installer from the private release.",flush=True)
-    else:
-        data=json.loads(api("/releases/501915002"))
-        assert data["draft"] and data["tag_name"]=="installer-kit-123-218698bf"
-        asset,=data["assets"]
-        assert asset["id"]==963042721 and asset["name"]=="desktop-build.zip"
-        assert asset["digest"]=="sha256:218698bfbf54a3ad45d68219ae52723c71869e8e89c33d59e66a8f1c93540a55"
-        draft_file(asset,temp/"kit.zip")
-        with Path(os.environ["GITHUB_OUTPUT"]).open("a",encoding="utf-8") as out:print("build=yes",file=out)
-        print("Verified private installer build input.",flush=True)
-elif kind=="stage":
-    file=temp/"setup.exe"
-    exe=temp/win
-    assert file.is_file() and 1000000000<file.stat().st_size<2**31
-    assert not any(a["name"]==win for a in candidate()["assets"])
-    os.link(file,exe)
-    subprocess.run(["gh","release","upload","v1.2.3","--repo",repo,str(exe)],check=True,timeout=640)
-    asset,=[a for a in candidate()["assets"] if a["name"]==win]
-    assert asset["state"]=="uploaded" and asset["digest"]=="sha256:"+digest(file) and asset["size"]==file.stat().st_size
-    print("Read back the exact Windows installer in the unpublished release.",flush=True)
-elif kind=="mac":
-    asset,=[a for a in candidate()["assets"] if a["name"]==mac]
-    assert asset["state"]=="uploaded"
-    draft_file(asset,temp/mac)
-    print("Checked the unpublished Mac disk image.",flush=True)
-elif kind in ("published-win","published-mac"):
-    name=win if kind=="published-win" else mac
-    dest=temp/("setup.exe" if name==win else name)
-    prefix="https://github.com/"+repo+"/releases/download/"+tag+"/"
-    with urlopen(prefix+"SHA256SUMS.txt",timeout=45) as stream:
-        checks={file:sha for sha,file in (line.split() for line in stream.read(2048).decode().strip().splitlines())}
-    subprocess.run(["curl","--fail","--silent","--show-error","--location","--retry","2","--output",str(dest),prefix+name],check=True,timeout=580)
-    assert digest(dest)==checks[name]
-    print("Verified anonymous release download",name,digest(dest),flush=True)
-else:
-    raise ValueError("Unknown release check.")
+folder = Path(__file__).resolve().parent
+assert sys.platform == 'win32' and __debug__
+assert folder.name == 'SBProfileCheck' and folder == Path.cwd()
+assert not ctypes.windll.shell32.IsUserAnAdmin(), 'Elevated check refused'
+who = subprocess.check_output(['whoami.exe'], text=True).strip().split('\\')[-1]
+assert who.casefold() == 'libraryqa'
+def user_folder(key):
+    buf=ctypes.create_unicode_buffer(1024)
+    assert ctypes.windll.shell32.SHGetFolderPathW(None,key,None,0,buf)==0
+    place=Path(buf.value)
+    assert place.is_dir() and place.is_absolute()
+    return place
+home=user_folder(40)
+local=user_folder(28)
+roaming=user_folder(26)
+assert home.name.casefold().startswith('libraryqa') and local.is_relative_to(home) and roaming.is_relative_to(home)
+app=Path(os.environ['ProgramFiles'])/'Silver Bullet'
+python=app/'python'/'python.exe'
+assert python.samefile(sys.executable)
+print('Standard profile and non-administrator access verified before launching the installed app.',flush=True)
+safe={k:v for k,v in os.environ.items() if k.upper() in ('ALLUSERSPROFILE','COMPUTERNAME','SYSTEMDRIVE','SYSTEMROOT','PUBLIC','PATHEXT','COMSPEC','COMMONPROGRAMFILES','COMMONPROGRAMFILES(X86)','PROGRAMFILES','PROGRAMFILES(X86)','PROGRAMW6432','PROGRAMDATA','APPDATA','WINDIR','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS','OS','USERDOMAIN','PATH')}
+args=sys.argv[1:]
+assert [v.lower() for v in args]==['true','bystayo/silver-bullet-support','bystayo','bystayo']
+safe.update(dict(zip(('GITHUB_ACTIONS','GITHUB_REPOSITORY','GITHUB_ACTOR','GITHUB_TRIGGERING_ACTOR'),args,strict=True)))
+safe.update(LOCALAPPDATA=str(local),APPDATA=str(roaming),USERPROFILE=str(home),USERNAME=who,HOME=str(home),HOMEDRIVE=home.drive,HOMEPATH=str(home)[2:])
+with tempfile.TemporaryDirectory(prefix='Testing-',dir=local) as work:
+    safe.update(TMP=work,TEMP=work,RUNNER_TEMP=work)
+    for script,mode in [('desktop-smoke.py','1.2.3'),('library-check.py','installed')]:
+        print('Profile check',script,flush=True)
+        proc=subprocess.run([str(python),'-B','-u',str(folder/script),str(app),mode],env=safe,cwd=work,timeout=475)
+        if proc.returncode:
+            print('Normal usage failure',script,proc.returncode,flush=True)
+            raise SystemExit(1)
+print('Ordinary access passed for the installed Library and private movie.',flush=True)
