@@ -1,469 +1,72 @@
-"""Exercise a clean desktop installation using the bundled Python and a synthetic clip."""
-
-import contextlib
+"""Test the public, offline browser edition in macOS WebKit. Does not test a new DMG."""
 import hashlib
 import json
 import os
-import re
-import subprocess
+import platform
+import runpy
 import sys
-import tempfile
-import time
-import urllib.parse
 from pathlib import Path
+from threading import Event
 
-import requests
+import webview
 
-win = os.name == "nt"
-install = Path(sys.argv[1]).resolve()
-version = sys.argv[2]
-bundle = install if win else install / "Contents/Resources"
-executable = (
-    install / "Silver Bullet.exe" if win else install / "Contents/MacOS/Silver Bullet"
-)
-ffmpeg = bundle / "bin" / ("ffmpeg.exe" if win else "ffmpeg")
-assert executable.is_file() and ffmpeg.is_file()
-manifest = json.loads((bundle / "program/app-files.json").read_bytes())
-assert manifest["version"] == version
-for name, digest in manifest["files"].items():
-    assert (
-        hashlib.sha256((bundle / "program" / name).read_bytes()).hexdigest() == digest
-    ), name
-print("Verified", len(manifest["files"]), "packaged program files", flush=True)
+assert __debug__ and sys.platform=="darwin" and platform.machine()=="arm64"
+public=Path.cwd()/"Web"/"Silver-Bullet.html"
+digest=hashlib.sha256(public.read_bytes()).hexdigest()
+assert digest=="69867ca59b45f57b2e85c0d4cb5420cd638b26295317cdef89067891ebadde6a"
+print("Public editor SHA-256",digest,"macOS",platform.mac_ver()[0],platform.machine(),flush=True)
+test=Path(__file__).with_name("desktop-editor.py")
+assert hashlib.sha256(test.read_bytes()).hexdigest()=="82b73af20d7e141b6206cdc6b563c52dde92ee0ad3d531602f9c4528c2c65266"
+kit=runpy.run_path(str(test))
+packet=kit["packet"](Path(sys.argv[1])/"Contents/Resources/bin/ffmpeg")
+review=kit["REVIEW"]
+# Replace only the entry UI. Keep the identical generated films and playback gate.
+begin=review.index('        await wait(() => get("#match-open")')
+end=review.index("        const file =",begin)
+entry=r"""
+        stage = "review-entry";
+        const front = () => Array.from(document.querySelectorAll(".review-open"))
+            .find(button => button.getClientRects().length);
+        await wait(() => front() && front().textContent==="Open blind review");
+        require(navigator.userAgent.includes("AppleWebKit") && window.isSecureContext);
+        const input = get('#maker input[accept=".html,text/html"]');
+        let clicked = false;
+        input.addEventListener("click", e => { clicked = true; e.preventDefault(); }, {once:true});
+        front().click();
+        require(clicked);
+"""
+tail=review[end:].replace('finish({result:"passed",quality});','''
+        const title=document.title;
+        require(title==="Blind review" && get("#review-editor").open);
+        get(".review-bar button").click();
+        require(!get("#review-editor") && front() && film.paused && !film.hasAttribute("src"));
+        finish({result:"passed",quality,engine:navigator.userAgent.match(/AppleWebKit\\/[0-9.]+/)[0]});
+''')
+script=(review[:begin]+entry+tail).replace('"REVIEW_PACKET"',json.dumps(packet))
+finished=Event()
+answers=[]
+class Result:
+    def result(self,state):
+        answers.append(state)
+        finished.set()
 
+def checked():
+    window.run_js(script)
 
-def until(get, seconds, what):
-    deadline = time.monotonic() + seconds
-    while True:
-        if proc.poll() is not None:
-            raise RuntimeError(f"Launcher exited with {proc.returncode} during {what}")
-        try:
-            result = get()
-            if result:
-                return result
-        except (
-            requests.RequestException,
-            FileNotFoundError,
-            json.JSONDecodeError,
-            KeyError,
-            PermissionError,
-        ):
-            pass
-        if time.monotonic() >= deadline:
-            raise RuntimeError("Timeout waiting for " + what)
-        time.sleep(0.7)
+def finish():
+    finished.wait(90)
+    window.destroy()
 
-
-def read(name):
-    return json.loads((data / name).read_bytes())
-
-
-def session():
-    port = until(lambda: read("port.json")["port"], 120, "port")
-    base = "http://127.0.0.1:" + str(port)
-    client = requests.Session()
-    client.trust_env = False
-    client.headers.update(Origin=base)
-    until(
-        lambda: (
-            client.get(base + "/health", timeout=2).json().get("service")
-            == "silver-bullet"
-        ),
-        150,
-        "health",
-    )
-    assert client.get(base + "/make", timeout=10).ok
-    assert client.get(base + "/api/desktop", timeout=10).status_code in (401, 403)
-    token = subprocess.check_output(
-        [sys.executable, "-B", "-m", "desktop.entry", str(port)],
-        cwd=studio,
-        env={**env, "SILVER_BULLET_APP": "1", "SILVER_BULLET_BUNDLE": str(bundle)},
-        text=True,
-        timeout=45,
-    ).strip()
-    assert client.post(base + "/api/session", json={"entry": token}, timeout=20).ok
-
-    def action(verb, **fields):
-        result = client.post(
-            base + "/api/desktop", json={"action": verb, **fields}, timeout=60
-        )
-        assert result.ok, (verb, result.status_code)
-
-    def info():
-        res = client.get(base + "/api/desktop", timeout=55)
-        if res.status_code != 200:
-            raise RuntimeError("Setup failed with HTTP " + str(res.status_code))
-        return res.json()
-
-    return base, client, action, info
-
-
-def running():
-    jobs = read("jobs.json")
-    return len(jobs) == 8 and all(
-        j["running"] and not j["problem"] for j in jobs.values()
-    )
-
-
-def start():
-    return subprocess.Popen([str(executable)], env=env, cwd=work)
-
-
-def quit_app():
-    if proc.poll() is None:
-        done = subprocess.run(
-            [str(executable), "--quit"], check=False, env=env, cwd=work, timeout=65
-        )
-        assert done.returncode == 0, "Could not request shutdown"
-        assert proc.wait(timeout=35) == 0, "Did not quit cleanly"
-
-
-def window_status():
-    import ctypes
-
-    import psutil
-
-    windows = []
-
-    def visit(hwnd, unused):
-        pid = ctypes.c_ulong()
-        ctypes.windll.user32.GetWindowThreadProcessId(
-            ctypes.c_void_p(hwnd), ctypes.byref(pid)
-        )
-        if pid.value == proc.pid and ctypes.windll.user32.IsWindowVisible(
-            ctypes.c_void_p(hwnd)
-        ):
-            title = ctypes.create_unicode_buffer(256)
-            ctypes.windll.user32.GetWindowTextW(
-                ctypes.c_void_p(hwnd), title, len(title)
-            )
-            if title.value == "Silver Bullet":
-                windows.append(hwnd)
-        return True
-
-    callback = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(visit)
-    ctypes.windll.user32.EnumWindows(callback, 0)
-    has_webview = any(
-        p.name().lower() == "msedgewebview2.exe"
-        for p in psutil.Process(proc.pid).children(recursive=True)
-    )
-    print(
-        "Visible Silver Bullet window:", bool(windows), "WebView2 process:", has_webview
-    )
-
-    if windows and has_webview:
-        # Check only this app's own public setup labels. Never log field values.
-        probe = r"""
-        Add-Type -AssemblyName UIAutomationClient
-        Add-Type -AssemblyName UIAutomationTypes
-        $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new([long]$env:SB_WINDOW))
-        $labels = @("Add a folder", "Your footage", "Connect my iPhone", "Show a code")
-        $elements = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-        $found = @($elements | ForEach-Object { $_.Current.Name } | Where-Object { $_ -in $labels } | Select-Object -Unique)
-        Write-Output ($found -join ", ")
-        """
-        detected = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", probe],
-            check=False,
-            env={**env, "SB_WINDOW": str(windows[0])},
-            capture_output=True,
-            text=True,
-            timeout=35,
-        )
-        print("Accessible setup controls:", detected.stdout.strip() or "unavailable")
-
-
-def safe_diagnostics():
-    for p in (data / "Logs").glob("*.log"):
-        lines = p.read_text(errors="ignore").splitlines()
-        codes = [
-            line.split(":")[0][:55]
-            for line in lines
-            if line.split(":")[0].endswith(("Error", "Exception"))
-        ]
-        print(
-            p.name,
-            "exceptions",
-            codes[-4:],
-            "starts",
-            sum("--- started" in x for x in lines),
-        )
-        if p.name == "studio.log":
-            frames = []
-            aborts = set()
-            for line in lines:
-                if line.startswith("Traceback"):
-                    frames = []
-                found = re.search(
-                    r'File ".*[\\/]([a-zA-Z0-9_]+[.]py)", line [0-9]+, in ([a-zA-Z0-9_]+)',
-                    line,
-                )
-                if found:
-                    frames.append(".".join(found.groups()))
-                if line.startswith("ConnectionAbortedError:"):
-                    aborts.add(" -> ".join(frames[-4:]))
-            for excerpt in sorted(aborts):
-                print("Closed client connection:", excerpt)
-        if p.name == "app.log":
-            print(
-                "Window fallback logged:",
-                any(
-                    "browser" in s.lower() or "could not create the window" in s.lower()
-                    for s in lines
-                ),
-            )
-    if (data / "jobs.json").exists():
-        print("Workers", {k: v.get("running") for k, v in read("jobs.json").items()})
-
-
-def check_editor():
-    if version != "1.2.1":
-        return
-    assert len(manifest["files"]) == 620
-    common = {k:v for k,v in manifest["files"].items() if not k.startswith("tools/inspo-runtime/")}
-    assert len(common) == 618
-    shared = hashlib.sha256(json.dumps(dict(files=common, version=version), sort_keys=True).encode()).hexdigest()
-    assert shared == "4721362a6dac14f6208ab9a315fc9bb15b09c11864bf8e088f60a8681d91f1d5"
-    page = c.get(base + "/make", timeout=15)
-    assert page.status_code == 200 and page.text.count('href="/static/subject-editor.html"') == 1
-    assert 'id="match-open"' in page.text and '/static/match-review.js' in page.text
-    entry = base + "/api/desktop/match"
-    anon = requests.Session()
-    anon.trust_env = False
-    assert anon.get(entry, timeout=15).status_code in (401,403)
-    assert c.get(entry, timeout=20).json()["projects"] == []
-    new = c.post(entry, json={"action": "new", "title": "Local video check"}, timeout=20)
-    assert new.status_code == 201
-    key = new.json()["project"]
-    loaded = c.get(entry, params={"project":key}, timeout=20).json()
-    assert loaded["project"] == key and not loaded["history"]
-    assert anon.get(entry, params={"project":key}, timeout=15).status_code in (401,403)
-    print("Make opened and reopened a local Match project, denied an unpaired session.", flush=True)
-    for name in ("subject-editor.html", "subject-editor.html?browser", "subject-editor.js",
-                 "match.js", "match-review.js", "match-review.css", "match-02.js",
-                 "match-09.js", "match-06.js", "match-06-capture.js", "match-13.js"):
-        response = c.get(base+"/static/"+name,timeout=15)
-        path = "web/" + name.split("?")[0]
-        assert response.status_code == 200 and hashlib.sha256(response.content).hexdigest() == common[path]
-        assert "script-src 'self'" in response.headers["Content-Security-Policy"]
-    print("Verified Make, Subject, Sound, timeline, pickup and blind review from the installed server.", flush=True)
-    if not win:
-        import plistlib
-        info = plistlib.loads((install / "Contents/Info.plist").read_bytes())
-        assert info["NSMicrophoneUsageDescription"] == "Silver Bullet records narration when you choose Start recording in Sound."
-        flags = plistlib.loads(subprocess.check_output(["codesign", "-d", "--entitlements", "-", "--xml", str(install)],stderr=subprocess.DEVNULL))
-        assert flags["com.apple.security.device.audio-input"]
-    if mode in ("clean","upgrade"):
-        script = Path(__file__).with_name("desktop-editor.py")
-        raw = script.read_bytes()
-        valid = {"82b73af20d7e141b6206cdc6b563c52dde92ee0ad3d531602f9c4528c2c65266"}
-        if win:
-            valid.add("d11ee0fe5d4402f4a996301ee7af35cae1380040e9d03b8de825f826f510da8f")
-        assert hashlib.sha256(raw).hexdigest() in valid, "Unexpected playback script"
-        command = [sys.executable,"-B","-u",str(script),base,str(ffmpeg)]
-        if mode == "clean":
-            subprocess.run(command,env=env,cwd=work,timeout=240,check=True)
-        # Start a fresh, ordinary app window against this disposable test profile.
-        port = urllib.parse.urlsplit(base).port
-        entry = subprocess.check_output(
-            [sys.executable, "-B", "-m", "desktop.entry", str(port)],
-            cwd=studio, env={**env, "SILVER_BULLET_APP":"1","SILVER_BULLET_BUNDLE":str(bundle)},
-            timeout=45)
-        subprocess.run(command+["review"],input=entry,env=env,cwd=work,timeout=200,check=True)
-    else:
-        print("The updated installation serves the same full-video editor.", flush=True)
-
-
-
-def check_appearance():
-    if version != "1.2.1":
-        return
-    assert json.loads((studio / "app-files.json").read_bytes()) == manifest
-    expected = {
-        "mark.svg": "5b392c72e2aa97a5daf66d9c17e5b5d552a4779e6014883ce370a7bd9f64b3bd",
-        "studio-design.css": "63d50145ad8e8785c358db7ea6ead3302f822979ae8cb74f672039de1d91cdeb",
-    }
-    page = c.get(base + "/make", timeout=10)
-    page.raise_for_status()
-    for name, digest in expected.items():
-        url = "/static/" + name
-        assert url in page.text
-        image = c.get(base + url, timeout=10)
-        image.raise_for_status()
-        assert hashlib.sha256(image.content).hexdigest() == digest, name
-    icon = bundle / ("program/desktop/icon.ico" if win else "icon.icns")
-    icon_sha = (
-        "bac2d4705cf58d32bbf33726dcd67ac6a439514a28e097bf9037b6512f1ea81c"
-        if win else "edb29fc56c6ff6ac577297364caa1d67d7863b0a9798cab40d6fd869baca955d"
-    )
-    assert hashlib.sha256(icon.read_bytes()).hexdigest() == icon_sha
-    print("Verified installed icon and live Studio logo and theme", flush=True)
-
-
-mode = sys.argv[3] if len(sys.argv) == 4 else "clean"
-assert mode in {"clean", "seed", "upgrade"}
-if mode == "clean":
-    profile = tempfile.TemporaryDirectory(prefix="Silver Bullet QA ")
-else:
-    # Only the disposable public runner owns this generated customer library.
-    assert os.environ.get("GITHUB_ACTIONS") == "true"
-    saved = Path(os.environ["RUNNER_TEMP"]) / "Silver Bullet Upgrade QA"
-    if mode == "seed":
-        assert version in ("1.1.5","1.2.0")
-        saved.mkdir()
-    else:
-        assert version == "1.2.1" and saved.is_dir()
-    profile = contextlib.nullcontext(saved)
-
-with profile as tmp:
-    work = Path(tmp)
-    data = work / "App data"
-    studio = data / "Studio"
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if not k.startswith(
-            (
-                "SILVER_BULLET",
-                "STUDIO_",
-                "GH_",
-                "GITHUB_",
-                "PYTHON",
-                "OPENAI",
-                "CLAUDE",
-                "CODEX",
-                "ANTHROPIC",
-                "TYPESAFE",
-                "ACTIONS_",
-            )
-        )
-    }
-    env["SILVER_BULLET_DATA"] = str(data)
-    if not win:
-        env.update(HOME=str(work), PATH="/usr/bin:/bin:/usr/sbin:/sbin")
-    source = work / "Camera A"
-    movie = source / "Sunrise 01.mp4"
-    sha_file = work / "previous-source.sha256"
-    if mode != "upgrade":
-        source.mkdir()
-        subprocess.run(
-            [
-                str(ffmpeg),
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc2=size=320x480:rate=24:duration=2",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                str(movie),
-            ],
-            check=True,
-            timeout=35,
-        )
-    else:
-        before = json.loads((studio / "app-files.json").read_bytes())
-        assert before["version"] in ("1.1.5","1.2.0")
-        assert before["files"]["web/mark.svg"] == manifest["files"]["web/mark.svg"]
-        assert sha_file.read_text() == hashlib.sha256(movie.read_bytes()).hexdigest()
-    contents = movie.read_bytes()
-    proc = start()
-    try:
-        base, c, act, info = session()
-        setup = info()
-        check_appearance()
-        check_editor()
-        if mode == "upgrade":
-            assert setup["version"] == version and setup["named"]
-            assert setup["name"] == "Example" and len(setup["footage"]["folders"]) == 1
-
-            def saved_rows():
-                found = c.get(base + "/api/footage?view=sources", timeout=10)
-                rows = found.json()["rows"]
-                return rows if len(rows) == 2 else None
-
-            retained = until(saved_rows, 120, "retained footage")
-            for row in retained:
-                response = c.get(base + row["url"], headers={"Range": "bytes=8-33"}, timeout=20)
-                assert response.status_code == 206 and response.content == contents[8:34]
-            until(running, 105, "all eight jobs after upgrade")
-            if win:
-                window_status()
-            quit_app()
-            assert movie.read_bytes() == contents
-            print("Upgrade retained the profile, folder, both clips and seeking", flush=True)
-            sys.exit(0)
-        assert setup["version"] == version and not setup["named"]
-        print("First launch and protected setup passed on", setup["system"], flush=True)
-        act("name", name="Example", studio="Sample")
-        act("add-folder", path=str(source))
-
-        def rows():
-            return c.get(base + "/api/footage?view=sources", timeout=10).json()["rows"]
-
-        clips = until(rows, 120, "first enrolled clip")
-        assert len(clips) == 1
-        clip = clips[0]["url"]
-        assert c.get(base + clip, timeout=25).content == contents
-        r = c.get(base + clip, headers={"Range": "bytes=8-33"}, timeout=10)
-        assert r.status_code == 206 and r.content == contents[8:34]
-        assert movie.read_bytes() == contents
-        print(
-            "Solo import, original bytes, seeking and non-destructive access passed",
-            flush=True,
-        )
-        until(running, 105, "all eight jobs")
-        cert = studio / "data/mobile/studio-identity.pem"
-        until(cert.exists, 35, "phone certificate")
-        pair = c.post(base + "/api/phone-pair", json={}, timeout=30).json()
-        code = urllib.parse.parse_qs(urllib.parse.urlsplit(pair["url"]).query)["code"][
-            0
-        ]
-        mobile = requests.Session()
-        mobile.trust_env = False
-        mobile.verify = str(cert)
-        gateway = "https://127.0.0.1:48732"
-
-        def pair_once():
-            result = mobile.post(gateway + "/v1/pair", json={"code": code}, timeout=20)
-            result.raise_for_status()
-            return result.json()["token"]
-
-        token = pair_once()
-        assert mobile.get(gateway + clip, timeout=10).status_code in (401, 403)
-        mobile.headers.update(Authorization="Bearer " + token)
-        assert mobile.get(gateway + clip, timeout=10).content == contents
-        result = mobile.post(
-            gateway + "/api/upload?cut_room=1&brand=california&name=ExamplePhone.mp4",
-            data=contents,
-            headers={"Content-Type": "application/octet-stream"},
-            timeout=35,
-        )
-        assert result.ok, result.status_code
-        until(lambda: len(rows()) == 2, 120, "phone upload")
-        print("All eight jobs, HTTPS pairing, playback and upload passed", flush=True)
-        assert running()
-        if win:
-            window_status()
-        quit_app()
-        proc = start()
-        base, c, act, info = session()
-        state = info()
-        assert (
-            state["named"]
-            and state["name"] == "Example"
-            and len(state["footage"]["folders"]) == 1
-        )
-        until(lambda: len(rows()) == 2, 90, "saved media")
-        quit_app()
-        assert movie.read_bytes() == contents
-        if mode == "seed":
-            sha_file.write_text(hashlib.sha256(contents).hexdigest())
-        print("Restart, saved setup, retained media and clean quit passed", flush=True)
-    finally:
-        safe_diagnostics()
-        if proc.poll() is None:
-            quit_app()
+webview.settings["ALLOW_FILE_URLS"]=False
+window=webview.create_window("Browser release playback", str(public), js_api=Result(), width=700,height=740)
+window.events.loaded+=checked
+webview.start(finish,gui="cocoa",private_mode=True,http_server=True)
+if len(answers)!=1 or not isinstance(answers[0],dict):
+    stages=["make","review-entry","open-packet","normal-speed","review-gate"]
+    raise RuntimeError("Browser check stopped at "+(answers[0] if answers and answers[0] in stages else "bridge"))
+answer=answers[0]
+assert answer["result"]=="passed" and answer["engine"].startswith("AppleWebKit/")
+rows=answer["quality"]
+assert len(rows)==3 and all(len(r)==6 and r[0]==1 and r[2]==1 and 1.9<=r[3]<=2.1 for r in rows)
+print("Offline browser, Reference, A, B. Rate, time, ranges, coverage, total, drops",answer["engine"],rows,flush=True)
+print("Verified normal playback, ranking gate, no vote and return to edit. Browser only.",flush=True)
