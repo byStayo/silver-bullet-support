@@ -43,33 +43,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python -B .github/checks/desktop-receive.py prepare
-      - name: Build and verify the offline Windows update
-        if: steps.private.outputs.build == 'yes'
-        timeout-minutes: 22
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $inputPath = Join-Path $env:RUNNER_TEMP 'prepared-update'
-          Expand-Archive -LiteralPath "$env:RUNNER_TEMP\kit.zip" -DestinationPath $inputPath
-          $vs = & (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe') -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (!$vs) { throw "Windows SDK tools unavailable" }
-          $command = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          Set-Location $inputPath
-          $builder = @"
-          @echo off
-          call "$command" -arch=amd64 -host_arch=amd64 -no_logo
-          if errorlevel 1 exit /b 1
-          python -B -u win-kit.py 296885aed9387c980df9983552d042861e11fb8f254bc99f050216a230debe19 f0ac41962eb4b17199039a49414d12f47f8169cdb5d7d4c25ab967c81e7b1919
-          "@
-          $builder | Set-Content -Encoding ascii -Path .\build.cmd
-          & .\build.cmd
-          if ($LASTEXITCODE -ne 0) { throw 'Windows build stopped before installation' }
-      - name: Keep the verified setup file in the unpublished release
-        if: steps.private.outputs.build == 'yes'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python -B .github/checks/desktop-receive.py stage
       - name: Fetch the public Windows download
         if: github.ref == 'refs/tags/v1.2.3'
         shell: pwsh
