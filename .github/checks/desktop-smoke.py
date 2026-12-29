@@ -251,7 +251,7 @@ def check_editor():
         import plistlib
         info = plistlib.loads((install / "Contents/Info.plist").read_bytes())
         assert info["NSMicrophoneUsageDescription"] == "Silver Bullet records narration when you choose Start recording in Sound."
-        flags = plistlib.loads(subprocess.check_output(["codesign", "-d", "--entitlements", "-", str(install)],stderr=subprocess.DEVNULL))
+        flags = plistlib.loads(subprocess.check_output(["codesign", "-d", "--entitlements", "-", "--xml", str(install)],stderr=subprocess.DEVNULL))
         assert flags["com.apple.security.device.audio-input"]
     if mode in ("clean","upgrade"):
         script = Path(__file__).with_name("desktop-editor.py")
