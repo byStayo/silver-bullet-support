@@ -223,7 +223,7 @@ def check_editor():
     common = {k:v for k,v in manifest["files"].items() if not k.startswith("tools/inspo-runtime/")}
     assert len(common) == 622
     shared = hashlib.sha256(json.dumps(dict(files=common, version=version), sort_keys=True).encode()).hexdigest()
-    assert shared == "f0ac41962eb4b17199039a49414d12f47f8169cdb5d7d4c25ab967c81e7b1919"
+    assert shared == "b39f50eeff162ea92f7ebf157d421a747dbaf0941c3d0c724d827f21dc79ff59"
     page = c.get(base + "/make", timeout=15)
     assert page.status_code == 200 and page.text.count('href="/static/subject-editor.html"') == 1
     assert 'id="match-open"' in page.text and '/static/match-review.js' in page.text

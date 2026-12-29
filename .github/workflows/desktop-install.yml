@@ -14,7 +14,7 @@ jobs:
     if: >-
       github.repository == 'byStayo/silver-bullet-support' &&
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
-      startsWith(github.ref, 'refs/tags/library-exit-123-') && inputs.scope == 'mac'
+      startsWith(github.ref, 'refs/tags/library-final-view-123-') && inputs.scope == 'mac'
     permissions:
       contents: write
     runs-on: macos-latest
@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           cd .github/checks
-          echo "f632102bda6f041c5c33b077196094930670fea190b414e066edd0fde0972655  mac-window.swift" | shasum -a 256 -c -
+          echo "dbd9d8ab1483a9bbdffbf47318211911faef9a983c3d02fbe8a7f679a9cc1485  mac-window.swift" | shasum -a 256 -c -
           echo "a68de781525414f05115d4a932d0387001d5a772a2d24159dd8e2fa128a76173  desktop-editor.py" | shasum -a 256 -c -
           xcrun swiftc -parse-as-library -swift-version 5 mac-window.swift -o mac-window
           python3 -B -c 'import ast,pathlib; [ast.parse(pathlib.Path(p).read_text()) for p in ("desktop-editor.py","mac-resources.py","mac-library.py")]'
@@ -70,5 +70,23 @@ jobs:
           "$python" -B -u "$GITHUB_WORKSPACE/.github/checks/mac-resources.py"
           "$python" -B -u "$GITHUB_WORKSPACE/.github/checks/mac-library.py" upgrade
           "$python" -B -u "$GITHUB_WORKSPACE/.github/checks/mac-library.py" clean
+          "$python" -B -u "$GITHUB_WORKSPACE/.github/checks/library-check.py" "$RUNNER_TEMP/MacTest" runtime
           codesign --verify --deep --strict "$app"
           echo 'Original Mac application still passes the signature check.'
+      - name: Save only the generated test screens and the checked movie privately
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/releases/501890834" | jq -e '.id==501890834 and .draft and .tag_name=="library-private-qa-123-b39f50ee" and (.assets|length==0)' >/dev/null
+          for x in 01-subjects.png 02-selection.png 03-player.png generated-cut.mp4; do
+            test -s "$x" && test ! -L "$x"
+            shasum -a 256 "$x"
+          done
+          zip -q -X mac-library.zip 01-subjects.png 02-selection.png 03-player.png generated-cut.mp4
+          shasum -a 256 mac-library.zip
+          gh release upload library-private-qa-123-b39f50ee -R "$GITHUB_REPOSITORY" mac-library.zip
+          gh api "repos/$GITHUB_REPOSITORY/releases/501890834" | jq -e '.draft and (.assets|length==1) and .assets[0].name=="mac-library.zip" and .assets[0].state=="uploaded"' >/dev/null

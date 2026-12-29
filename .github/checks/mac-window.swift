@@ -53,6 +53,24 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         }
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "capture" {
+            guard let view = message.webView, request.script.contains("captureScreen"),
+                  message.frameInfo.isMainFrame, request.matches(view.url), started,
+                  let name = message.body as? String, ["01-subjects","02-selection","03-player"].contains(name),
+                  view.url?.path == (name == "03-player" ? "/cut-room" : "/"),
+                  let scratch = ProcessInfo.processInfo.environment["RUNNER_TEMP"] else { fail("capture context") }
+            let destination = URL(fileURLWithPath: scratch).appendingPathComponent(name + ".png")
+            view.takeSnapshot(with: nil) { image,error in
+                guard let d = image?.tiffRepresentation, error == nil,
+                      let graphic = NSBitmapImageRep(data:d),
+                      let png = graphic.representation(using: .png, properties: [:]) else { fail("capture unavailable") }
+                do {
+                    try png.write(to:destination,options:.withoutOverwriting)
+                    view.evaluateJavaScript("window.sbCaptureComplete = true",completionHandler:nil)
+                } catch { fail("saving capture") }
+            }
+            return
+        }
         guard message.frameInfo.isMainFrame, started, request.matches(message.webView?.url), message.name == "verdict",
               let outcome = try? JSONSerialization.data(withJSONObject: [message.body]) else { fail("verdict") }
         FileHandle.standardOutput.write(outcome)
@@ -72,6 +90,7 @@ struct VisibleEditor {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.mediaTypesRequiringUserActionForPlayback = []
+        config.userContentController.add(receiver, name: "capture")
         config.userContentController.add(receiver, name: "verdict")
         let page = WKWebView(frame: rect, configuration: config)
         page.navigationDelegate = receiver

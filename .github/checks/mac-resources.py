@@ -36,7 +36,7 @@ for key in prev["files"]:
     shutil.copy2(original/key,program/key)
 with zipfile.ZipFile(temp/"kit.zip") as build:
     delta=build.read("program.zip")
-assert hashlib.sha256(delta).hexdigest()=="296885aed9387c980df9983552d042861e11fb8f254bc99f050216a230debe19"
+assert hashlib.sha256(delta).hexdigest()=="5190b7ead5ec5bb029b38f280425f09b6e10d04873f5e18786ec47d61c108111"
 files=dict(prev["files"])
 with zipfile.ZipFile(io.BytesIO(delta)) as update:
     assert len(set(update.namelist()))==len(update.namelist())==93
@@ -49,5 +49,5 @@ with zipfile.ZipFile(io.BytesIO(delta)) as update:
         files[key]=hashlib.sha256(data).hexdigest()
         dst.write_bytes(data)
 (program/"app-files.json").write_text(json.dumps(dict(prev,version="1.2.3",files=files)))
-checked(program,"1.2.3","f0ac41962eb4b17199039a49414d12f47f8169cdb5d7d4c25ab967c81e7b1919",622)
+checked(program,"1.2.3","b39f50eeff162ea92f7ebf157d421a747dbaf0941c3d0c724d827f21dc79ff59",622)
 print("Staged the verified 624-file desktop program on the unchanged, signed runtime.",flush=True)
