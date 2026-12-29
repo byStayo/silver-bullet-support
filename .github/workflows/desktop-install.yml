@@ -14,7 +14,7 @@ jobs:
     if: >-
       github.repository == 'byStayo/silver-bullet-support' &&
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
-      startsWith(github.ref, 'refs/tags/library-win-coast-123-') && inputs.scope == 'windows'
+      startsWith(github.ref, 'refs/tags/library-audio-b-123-') && inputs.scope == 'windows'
     permissions:
       contents: write
     runs-on: windows-2025
@@ -40,6 +40,12 @@ jobs:
           $version = (Get-Item "$root\Silver Bullet.exe").VersionInfo.FileVersion
           if ($version -ne '1.2.3') { throw 'Installed launcher version mismatch' }
           Write-Host "Installed Silver Bullet $version"
+      - name: Verify the temporary sound analysis and the installed reader
+        shell: pwsh
+        run: |
+          $root = "$env:ProgramFiles\Silver Bullet"
+          & "$root\python\python.exe" -B -u .github/checks/desktop-smoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'Audio check failed' }
       - name: Run the complete Library to private movie journey in WebView2
         shell: pwsh
         run: |

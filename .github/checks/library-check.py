@@ -78,7 +78,7 @@ def digest(path):
 manifest=json.loads((program/"app-files.json").read_bytes())
 common={k:v for k,v in manifest["files"].items() if not k.startswith("tools/inspo-runtime/")}
 assert len(common)==622 and len(manifest["files"])==624 and manifest["version"]=="1.2.3"
-assert hashlib.sha256(json.dumps(dict(files=common,version="1.2.3"),sort_keys=True).encode()).hexdigest()=="f0ac41962eb4b17199039a49414d12f47f8169cdb5d7d4c25ab967c81e7b1919"
+assert hashlib.sha256(json.dumps(dict(files=common,version="1.2.3"),sort_keys=True).encode()).hexdigest()=="b39f50eeff162ea92f7ebf157d421a747dbaf0941c3d0c724d827f21dc79ff59"
 assert all(digest(program/n)==v for n,v in manifest["files"].items())
 print('Verified the 624 program files of 1.2.3, including the 622 common files.',flush=True)
 def wait(fn,t,what):
