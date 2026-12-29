@@ -88,9 +88,20 @@ def open_window(base, entry, script=TOUR, timeout=180):
                 done.set()
         def loaded():
             if urlsplit(win.get_current_url()).netloc==parsed.netloc:
-                win.run_js(script)
+                win.run_js("window.sbReport = async value => { await window.pywebview.api.result(value); window.sbReported = true; };\n" +
+                           script.replace("window.pywebview.api.result(", "window.sbReport("))
         def finish():
-            done.wait(timeout-10)
+            import time
+            if done.wait(timeout-10):
+                # The native callback fires just before the WebView2 promise resolves.
+                # Keep the view alive until that final response reaches the page.
+                end=time.monotonic()+3
+                while time.monotonic()<end:
+                    if win.evaluate_js("window.sbReported === true"):
+                        break
+                    time.sleep(.05)
+                else:
+                    result.clear()
             win.destroy()
         webview.settings["ALLOW_FILE_URLS"]=False
         win=webview.create_window("Library check",url,js_api=Verdict(),width=1160,height=800)
@@ -99,6 +110,8 @@ def open_window(base, entry, script=TOUR, timeout=180):
     assert len(result)==1 and isinstance(result[0],dict),"Missing Library window result"
     outcome=result[0]
     if not outcome.get("ok"):
+        state=outcome.get("stateInfo",{})
+        print("Native player observations", {k:v for k,v in state.items() if k in ("source","saved","network","ready","status","width","height","overlay","play","video","error","ended","step","seconds","statusCode","paused","videoHidden","playing","current","playingTime","readyMs","ms") and type(v) in (bool,int,float)},flush=True)
         phase=outcome.get("step")
         status=outcome.get("reason")
         if phase not in ("make","library","footage","settings","return","cleared","group","pick","render","replay1","replay2","preview"):phase="other"

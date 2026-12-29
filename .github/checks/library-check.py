@@ -135,6 +135,16 @@ def inspect_movie(result):
     assert seek.status_code==206 and seek.content==r.content[21:56]
     return r.content
 def log_diagnostics():
+    try:
+        db=studio/"data/studio.sqlite"
+        with contextlib.closing(sqlite3.connect(db.resolve().as_uri()+"?mode=ro",uri=True)) as status:
+            states=status.execute("SELECT state,updated,message,result IS NOT NULL FROM studio_cut_jobs WHERE kind='create'").fetchall()
+            for state,updated,msg,ready in states:
+                kind=next((p for p in ("Reviewing","Making","Checking","Rendering","Preparing","Verifying","Finding","Saved","Recording","Waiting","Building","Reading","Done","Opening") if str(msg).startswith(p)),"other")
+                print("Render status",state,"stage",kind,"has result",bool(ready),"updated",updated,flush=True)
+        movies=[p for p in (studio/"data"/"cut-room").rglob("movie.mp4") if p.is_file()]
+        print("Generated movie count",len(movies),"byte lengths",[m.stat().st_size for m in movies[:3]],flush=True)
+    except Exception as error:print("Status unavailable",type(error).__name__,flush=True)
     frames=set()
     for p in (data/"Logs").glob("*.log"):
         for line in p.read_text(errors='replace').splitlines()[-100:]:
@@ -210,6 +220,7 @@ with isolated_home(prefix='Desktop Library QA ') as place:
         tour=(base_dir/"library-check.js").read_text().replace('SUBJECT',group["id"])
         implementation=runpy.run_path(str(base_dir/"desktop-library.py"))
         result=implementation['open_window'](base,entry(port),tour,640)
+        print("View reached, state at return",result.get("stateInfo"),flush=True)
         assert result["count"]==group["picks"] and result["tiles"]==len(group["clips"])
         movie=inspect_movie(result)
         target=work/"private-edit.mp4";target.write_bytes(movie)

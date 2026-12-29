@@ -27,7 +27,7 @@ def draft_file(asset,out):
     assert out.stat().st_size==asset["size"] and "sha256:"+digest(out)==asset["digest"]
 win="Silver-Bullet-Setup-1.2.3-Windows-x64.exe"
 mac="Silver-Bullet-1.2.3-macOS-arm64.dmg"
-assert os.environ["GITHUB_REF_NAME"].startswith("library-audio-b-123-")
+assert os.environ["GITHUB_REF_NAME"].startswith("library-stage-123-")
 release=json.loads(api("/releases/501872035"))
 assert release["draft"] and release["tag_name"]=="v1.2.3" and release["target_commitish"]=="885b2975cb5b0c851099054bf7bbc7382954a1ba"
 a,=[a for a in release["assets"] if a["name"]=="Silver-Bullet-Setup-1.2.3-Windows-x64.exe"]

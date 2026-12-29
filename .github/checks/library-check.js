@@ -17,6 +17,16 @@
     const control=await until(()=>{let b=typeof sel==="string"?$(sel):sel();return visible(b)&&b});
     control.scrollIntoView({block:"center"});set(phase);control.click();
   };
+  const stateInfo={};
+  const sample=()=>{
+    const movie=$("#movie");
+    Object.assign(stateInfo,{source:Boolean(movie?.getAttribute("src")),saved:new URL(location.href).searchParams.has('id'),
+      network:movie?.networkState,ready:movie?.readyState,width:innerWidth,height:innerHeight,
+      overlay:Boolean(visible($("#overlay"))),play:Boolean(visible($("#play"))),video:Boolean(visible(movie)),
+      error:movie?.error?.code||0,ended:Boolean(movie?.ended),paused:Boolean(movie?.paused),videoHidden:Boolean(movie?.hidden),
+      current:Number(movie?.currentTime||0),seconds:Number(movie?.duration||0),ms:Date.now()-Number(ui.getItem('requestTime'))});
+    return stateInfo;
+  };
   try {
     if(stage()==="make"){
       await until(()=>location.pathname==='/make'&&!location.hash.includes("entry=")&&document.body.dataset.ready!==undefined);
@@ -45,10 +55,30 @@
     if(stage()==='render'){
       const job=new URL(location.href).searchParams.get('job');
       if(job)ui.setItem('job',job);
+      const due=Date.now()+450000;
+      while(Date.now()<due){
+        if(!job||!/^[0-9a-f]{18}$/.test(job))throw Error("render");
+        const response=await fetch('/api/cut-room?brand=california&segments=1&status=1&job='+job);
+        stateInfo.statusCode=response.status;
+        const data=await response.json();
+        const status=data.job;
+        stateInfo.status=["queued","running","done","error","failed"].indexOf(status?.state);
+        stateInfo.step=status?.completedSteps||0;
+        if(status?.state==="done")break;
+        if(!["running","queued"].includes(status?.state))throw Error("render");
+        await pause(1400);
+      }
+      stateInfo.readyMs=Date.now()-Number(ui.getItem('requestTime'));
+      if(stateInfo.status!==2)throw Error("timeout");
       const movie=await until(()=>{
         if($('#empty [data-act=retry]'))throw Error("render");
-        const el=$('#movie');return el?.readyState>=1 && visible($('#overlay')) && el;
-      },450);
+        const v=$("#movie");
+        if(v?.error)throw Error("playback");
+        return v?.getAttribute("src") && visible($("#play")) && v;
+      },24);
+      await until(()=>movie.readyState>=1||movie.error,18);
+      if(movie.error)throw Error("playback");
+      sample();
       const details=JSON.parse(ui.getItem('group'));
       details.elapsed=Date.now()-Number(ui.getItem("requestTime"));
       const url=new URL(movie.currentSrc);
@@ -62,7 +92,7 @@
         let end=false;
         movie.addEventListener("ended",()=>{end=true;movie.cancelVideoFrameCallback(id)},{once:true});
         id=movie.requestVideoFrameCallback(record);
-        await tap('#overlay','replay'+n);
+        await tap('#play','replay'+n);
         await until(()=>!movie.paused&&movie.currentTime>0.1,10);
         await until(()=>end,50);
         await pause(1500);
@@ -71,11 +101,11 @@
         plays.push({seconds:movie.duration,end:movie.currentTime,width:movie.videoWidth,height:movie.videoHeight,frames:finished.totalVideoFrames-q.totalVideoFrames,
           dropped:finished.droppedVideoFrames-q.droppedVideoFrames,callbacks:samples.length,first:samples[0][0],last:samples.at(-1)[0]});
       }
-      report({ok:true,job:ui.getItem("job"),id:url.pathname.split('/')[3],plays,...details});
+      report({ok:true,stateInfo:sample(),job:ui.getItem("job"),id:url.pathname.split('/')[3],plays,...details});
       return;
     }
     throw Error("page");
   }catch(e){
-    report({ok:false,step:stage(),reason:["target","timeout","group","render","overflow","playback","page"].includes(e.message)?e.message:"unavailable"});
+    report({ok:false,stateInfo:sample(),step:stage(),reason:["target","timeout","group","render","overflow","playback","page"].includes(e.message)?e.message:"unavailable"});
   }
 })()
