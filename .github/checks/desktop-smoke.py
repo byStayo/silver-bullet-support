@@ -154,21 +154,29 @@ def window_status():
     if windows and has_webview:
         # Check only this app's own public setup labels. Never log field values.
         probe = r"""
-        Add-Type -AssemblyName UIAutomationClient
-        Add-Type -AssemblyName UIAutomationTypes
-        $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new([long]$env:SB_WINDOW))
-        $labels = @("Add a folder", "Your footage", "Connect my iPhone", "Show a code")
-        $elements = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-        $found = @($elements | ForEach-Object { $_.Current.Name } | Where-Object { $_ -in $labels } | Select-Object -Unique)
-        Write-Output ($found -join ", ")
-        """
+import os, sys
+from pathlib import Path
+import clr
+dotnet = Path(os.environ["SystemRoot"]) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "WPF"
+for library in ("WindowsBase", "UIAutomationTypes", "UIAutomationClient"):
+    dll = dotnet / (library + ".dll")
+    clr.AddReference(str(dll) if dll.is_file() else library)
+from System import Array, IntPtr
+from System.Windows.Automation import AutomationElement, Condition, OrCondition, PropertyCondition, TreeScope
+root = AutomationElement.FromHandle(IntPtr(int(os.environ["SB_WINDOW"])))
+assert root is not None and root.Current.ProcessId == int(os.environ["SB_PID"])
+labels = ("Add a folder", "Your footage", "Connect my iPhone", "Show a code")
+terms = Array[Condition]([PropertyCondition(AutomationElement.NameProperty, title) for title in labels])
+matched = root.FindAll(TreeScope.Descendants, OrCondition(terms))
+names = {item.Current.Name for item in matched}
+print(", ".join(label for label in labels if label in names))
+"""
         detected = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", probe],
-            check=False,
-            env={**env, "SB_WINDOW": str(windows[0])},
-            capture_output=True,
-            text=True,
-            timeout=35,
+            [sys.executable, "-B", "-c", probe],
+            check=True,
+            env={**env, "SB_WINDOW": str(windows[0]), "SB_PID": str(proc.pid)},
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            text=True, timeout=35,
         )
         print("Accessible setup controls:", detected.stdout.strip() or "unavailable")
 

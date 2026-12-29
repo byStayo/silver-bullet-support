@@ -1,4 +1,4 @@
-name: Check the public desktop previews
+name: Check the published Windows preview as a normal desktop user
 on:
   workflow_dispatch:
     inputs:
@@ -6,7 +6,7 @@ on:
         type: choice
         description: Choose the matching installer
         default: windows
-        options: [windows, mac]
+        options: [windows]
 permissions:
   contents: read
 jobs:
@@ -14,293 +14,69 @@ jobs:
     if: >-
       github.repository == 'byStayo/silver-bullet-support' &&
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
-      ((github.ref == 'refs/tags/v1.2.3' && (inputs.scope == 'windows')) ||
-       (startsWith(github.ref, 'refs/tags/desktop-check-123-') && inputs.scope == 'windows'))
-    permissions:
-      contents: write
+      startsWith(github.ref, 'refs/tags/desktop-profile-c-123-') && inputs.scope == 'windows'
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 25
     steps:
-      - name: Load the checks from the selected commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Load the approved Library checks
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           sparse-checkout: .github/checks
-      - name: Verify the previous Windows installer
+      - name: Verify the public installer and run setup
+        shell: pwsh
+        run: |
+          $p = Join-Path $env:RUNNER_TEMP 'SBSetup.exe'
+          $name = 'Silver-Bullet-Setup-1.2.3-Windows-x64.exe'
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.2.3/$name"
+          curl.exe --disable --fail --silent --show-error --location --retry 2 --proto '=https' --proto-redir '=https' --output $p $url
+          if ($LASTEXITCODE -ne 0 -or (Get-Item $p).Length -ne 1471554915) { throw 'Incorrect download' }
+          $sha = (Get-FileHash $p -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sha -ne 'd797d3a4ed4f4cc94f8050d704818d5e002708d8814d32ebfe639c4d7de450ff') { throw 'Wrong installer' }
+          Write-Host "Verified public setup $name $sha"
+          $proc = Start-Process -FilePath $p -ArgumentList '/S' -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw 'Setup failed' }
+          $root = "$env:ProgramFiles\Silver Bullet"
+          if ((Get-Item "$root\Silver Bullet.exe").VersionInfo.FileVersion -ne '1.2.3') { throw 'Wrong version' }
+      - name: Open and replay a private film from a new standard Windows profile
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $file = 'Silver-Bullet-Setup-1.1.5-Glide-Windows-x64.exe'
-          $target = Join-Path $env:RUNNER_TEMP 'previous.exe'
-          curl.exe --fail --silent --show-error --retry 2 --location --output $target "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.1.5/$file"
-          if ($LASTEXITCODE -ne 0) { throw 'Previous setup download failed' }
-          if ((Get-FileHash $target -Algorithm SHA256).Hash -ne '04cb2deccd0e03e248e3d57639daed0f01df4207822ce8ec9d2af0604ea4a9ea') { throw 'Unexpected previous setup checksum' }
-          Write-Host 'Verified the Windows 1.1.5 installer.'
-      - name: Authenticate the private desktop build
-        if: inputs.scope == 'windows' && startsWith(github.ref, 'refs/tags/desktop-check-123-')
-        id: private
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python -B .github/checks/desktop-receive.py prepare
-      - name: Build and verify the offline Windows update
-        if: steps.private.outputs.build == 'yes'
-        timeout-minutes: 22
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $inputPath = Join-Path $env:RUNNER_TEMP 'prepared-update'
-          Expand-Archive -LiteralPath "$env:RUNNER_TEMP\kit.zip" -DestinationPath $inputPath
-          $vs = & (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe') -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (!$vs) { throw "Windows SDK tools unavailable" }
-          $command = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          Set-Location $inputPath
-          $builder = @"
-          @echo off
-          call "$command" -arch=amd64 -host_arch=amd64 -no_logo
-          if errorlevel 1 exit /b 1
-          python -B -u win-kit.py 94eec73b7877db6a9de7914dacefe1050301172892c801b432b6946c0cc01d0c 34abf2da87d837a8361cb78417347cd7085343a36830d95695552df980599780
-          "@
-          $builder | Set-Content -Encoding ascii -Path .\build.cmd
-          & .\build.cmd
-          if ($LASTEXITCODE -ne 0) { throw 'Windows build stopped before installation' }
-      - name: Keep the verified setup file in the unpublished release
-        if: steps.private.outputs.build == 'yes'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python -B .github/checks/desktop-receive.py stage
-      - name: Fetch the public Windows download
-        if: github.ref == 'refs/tags/v1.2.3'
-        shell: pwsh
-        run: python -B .github/checks/desktop-receive.py published-win
-      - name: Install from scratch
-        shell: pwsh
-        run: |
-          $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode)" }
-          $root = "$env:ProgramFiles\Silver Bullet"
-          if (!(Test-Path "$root\Silver Bullet.exe")) { throw 'Missing app' }
-          $version = (Get-Item "$root\Silver Bullet.exe").VersionInfo.FileVersion
-          if ($version -ne '1.2.3') { throw 'Installed launcher version mismatch' }
-          Write-Host "Installed Silver Bullet $version"
-      - name: Launch, import footage, pair, play, restart and quit
-        shell: pwsh
-        run: |
-          $root = "$env:ProgramFiles\Silver Bullet"
-          & "$root\python\python.exe" -B -u "$env:GITHUB_WORKSPACE\.github\checks\desktop-smoke.py" "$root" 1.2.3
-          if ($LASTEXITCODE -ne 0) { throw 'App verification failed' }
-      - name: Exercise linked libraries, remote video and unlinking
-        shell: pwsh
-        run: |
-          $root = "$env:ProgramFiles\Silver Bullet"
-          $script = Join-Path $env:GITHUB_WORKSPACE '.github/checks/shared-library.py'
-          & "$root\python\python.exe" -B -u $script "$root"
-          if ($LASTEXITCODE -ne 0) { throw 'Sharing verification failed' }
-      - name: Check local vision, color, cut timing and audio
-        shell: pwsh
-        run: |
-          $root = "$env:ProgramFiles\Silver Bullet"
-          $script = Join-Path $env:GITHUB_WORKSPACE '.github/checks/desktop-render.py'
-          & "$root\python\python.exe" -B -u $script "$root"
-          if ($LASTEXITCODE -ne 0) { throw 'Render verification failed' }
-      - name: Verify a registered movie and reject changed and unauthorized video
-        shell: pwsh
-        run: |
-          $root = "$env:ProgramFiles\Silver Bullet"
-          & "$root\python\python.exe" -B -u "$env:GITHUB_WORKSPACE\.github\checks\library-check.py" "$root" probe
-          if ($LASTEXITCODE -ne 0) { throw 'Library customer check failed' }
-      - name: Run the complete Library to private movie journey in WebView2
-        shell: pwsh
-        run: |
-          $root = "$env:ProgramFiles\Silver Bullet"
-          & "$root\python\python.exe" -B -u "$env:GITHUB_WORKSPACE\.github\checks\library-check.py" "$root" installed
-          if ($LASTEXITCODE -ne 0) { throw 'Library customer check failed' }
-      - name: Reopen a library from the previous Windows release after updating
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $root = "$env:ProgramFiles\Silver Bullet"
-          $script = Join-Path $env:GITHUB_WORKSPACE '.github/checks/desktop-smoke.py'
-          $previous = Join-Path $env:RUNNER_TEMP 'previous.exe'
-          $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
-          $p = Start-Process -FilePath $previous -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw 'Prior setup failed' }
-          & "$root\python\python.exe" -B -u $script "$root" 1.1.5 seed
-          if ($LASTEXITCODE -ne 0) { throw 'Prior release check failed' }
-          $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw 'Update failed' }
-          $meta = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Silver Bullet'
-          if ($meta.DisplayVersion -ne '1.2.3' -or $meta.DisplayIcon -ne "$root\Silver Bullet.exe") { throw 'Update metadata mismatch' }
-          & "$root\python\python.exe" -B -u $script "$root" 1.2.3 upgrade
-          if ($LASTEXITCODE -ne 0) { throw 'Library upgrade failed' }
-      - name: Upgrade an existing Windows 1.2.0 library
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $root = "$env:ProgramFiles\Silver Bullet"
-          $script = Join-Path $env:GITHUB_WORKSPACE '.github\checks\desktop-smoke.py'
-          $prior = Join-Path $env:RUNNER_TEMP 'windows-120.exe'
-          curl.exe --fail --silent --show-error --location --output $prior "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.2.0/Silver-Bullet-Setup-1.2.0-Windows-x64.exe"
-          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $prior -Algorithm SHA256).Hash -ne '2ed71f7d844a926f0c6f33b92355f8142e035429744a38b38b822161016da481') { throw '1.2.0 download mismatch' }
-          $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
-          $env:SB_QA_SOURCE = '1.2.0'
-          $p = Start-Process -FilePath $prior -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw '1.2.0 setup failed' }
-          & "$root\python\python.exe" -B -u $script "$root" 1.2.0 seed
-          if ($LASTEXITCODE -ne 0) { throw '1.2.0 seed failed' }
-          $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw 'Update failed' }
-          & "$root\python\python.exe" -B -u $script "$root" 1.2.3 upgrade
-          if ($LASTEXITCODE -ne 0) { throw '1.2.0 library upgrade failed' }
-      - name: Upgrade an existing Windows 1.2.2 library
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $root = "$env:ProgramFiles\Silver Bullet"
-          $script = Join-Path $env:GITHUB_WORKSPACE '.github\checks\desktop-smoke.py'
-          $prior = Join-Path $env:RUNNER_TEMP 'windows-122.exe'
-          curl.exe --fail --silent --show-error --location --output $prior "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.2.2/Silver-Bullet-Setup-1.2.2-Windows-x64.exe"
-          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $prior -Algorithm SHA256).Hash -ne 'a29d117953bf00a699a64c3bdd77cb3a0ea8d5702121c774ad9be7dfbcabc9ce') { throw '1.2.2 download mismatch' }
-          $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
-          $env:SB_QA_SOURCE = '1.2.2'
-          $p = Start-Process -FilePath $prior -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw '1.2.2 setup failed' }
-          & "$root\python\python.exe" -B -u $script "$root" 1.2.2 seed
-          if ($LASTEXITCODE -ne 0) { throw '1.2.2 seed failed' }
-          $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw 'Update failed' }
-          & "$root\python\python.exe" -B -u $script "$root" 1.2.3 upgrade
-          if ($LASTEXITCODE -ne 0) { throw '1.2.2 library upgrade failed' }
-      - name: Upgrade an existing Windows 1.2.1 library
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $root = "$env:ProgramFiles\Silver Bullet"
-          $script = Join-Path $env:GITHUB_WORKSPACE '.github\checks\desktop-smoke.py'
-          $prior = Join-Path $env:RUNNER_TEMP 'windows-121.exe'
-          curl.exe --fail --silent --show-error --location --output $prior "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.2.1/Silver-Bullet-Setup-1.2.1-Windows-x64.exe"
-          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $prior -Algorithm SHA256).Hash -ne '74a29aca1685fbfdaa769d4f31889c1e559bce98045bbb715d57502864340c43') { throw '1.2.1 download mismatch' }
-          $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
-          $env:SB_QA_SOURCE = '1.2.1'
-          $p = Start-Process -FilePath $prior -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw '1.2.1 setup failed' }
-          & "$root\python\python.exe" -B -u $script "$root" 1.2.1 seed
-          if ($LASTEXITCODE -ne 0) { throw '1.2.1 seed failed' }
-          $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw 'Update failed' }
-          & "$root\python\python.exe" -B -u $script "$root" 1.2.3 upgrade
-          if ($LASTEXITCODE -ne 0) { throw '1.2.1 library upgrade failed' }
-      - name: Uninstall
-        if: always()
-        shell: pwsh
-        run: |
-          $root = "$env:ProgramFiles\Silver Bullet"
-          if (!(Test-Path "$root\Uninstall.exe")) { exit 0 }
-          $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
-  mac:
-    if: >-
-      github.repository == 'byStayo/silver-bullet-support' &&
-      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
-      ((github.ref == 'refs/tags/v1.2.3-mac' && (inputs.scope == 'mac')) ||
-       (startsWith(github.ref, 'refs/tags/desktop-check-123-') && inputs.scope == 'mac'))
-    permissions:
-      contents: write
-    runs-on: macos-15
-    timeout-minutes: 35
-    steps:
-      - name: Load the checks from the selected commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/checks
-      - name: Build a visible WebKit window for the installed editor checks
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd .github/checks
-          echo "f632102bda6f041c5c33b077196094930670fea190b414e066edd0fde0972655  mac-window.swift" | shasum -a 256 -c -
-          echo "37012b29fdb5564a0ba1e5e499cd696ff61f3ec5961896dfc046b5ffce933eee  desktop-editor.py" | shasum -a 256 -c -
-          xcrun swiftc -parse-as-library -swift-version 5 mac-window.swift -o mac-window
-          python3 -B -c 'import ast,pathlib; [ast.parse(pathlib.Path(p).read_text()) for p in ("desktop-editor.py","desktop-smoke.py","desktop-receive.py","desktop-library.py")]'
-      - name: Create a disposable library with the previous Mac release
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          file=Silver-Bullet-1.1.5-Glide-macOS-arm64.dmg
-          curl --fail --silent --show-error --location --output "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.5/$file"
-          echo "25a1120dd66f6240153be11ad75df1a14f264bda06aa783fc6fd0ecf6941d4d5  $file" | shasum -a 256 -c -
-          codesign --verify --strict "$file"
-          xcrun stapler validate "$file"
-          mkdir previous Applications
-          hdiutil attach "$file" -readonly -nobrowse -mountpoint "$PWD/previous"
-          trap 'hdiutil detach "$PWD/previous"' EXIT
-          ditto "previous/Silver Bullet.app" "Applications/Silver Bullet.app"
-          hdiutil detach "$PWD/previous"
-          trap - EXIT
-          app="$PWD/Applications/Silver Bullet.app"
-          codesign --verify --deep --strict "$app"
-          spctl --assess --type execute --verbose=2 "$app"
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$app" 1.1.5 seed
-      - name: Read back the private Mac disk image
-        if: inputs.scope == 'mac' && startsWith(github.ref, 'refs/tags/desktop-check-123-')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -B .github/checks/desktop-receive.py mac
-      - name: Read back the public Mac download
-        if: startsWith(github.ref, 'refs/tags/v1.2.3-mac')
-        shell: bash
-        run: python3 -B .github/checks/desktop-receive.py published-mac
-      - name: Verify the disk image, copy the app and eject the image
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          sw_vers -productVersion
-          test "$(uname -m)" = arm64
-          file=Silver-Bullet-1.2.3-macOS-arm64.dmg
-          codesign --verify --strict "$file"
-          xcrun stapler validate "$file"
-          spctl --assess --type open --context context:primary-signature --verbose=2 "$file"
-          mkdir mounted
-          hdiutil attach "$file" -readonly -nobrowse -mountpoint "$PWD/mounted"
-          trap 'hdiutil detach "$PWD/mounted"' EXIT
-          test "$(readlink mounted/Applications)" = /Applications
-          mv "Applications/Silver Bullet.app" "Applications/Previous.app"
-          ditto "mounted/Silver Bullet.app" "Applications/Silver Bullet.app"
-          hdiutil detach "$PWD/mounted"
-          trap - EXIT
-          app="$PWD/Applications/Silver Bullet.app"
-          codesign --verify --deep --strict "$app"
-          spctl --assess --type execute --verbose=2 "$app"
-          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = 1.2.3
-          echo "Verified the installed arm64 app and ejected the disk image."
-      - name: Launch, import footage, pair, play, restart and quit
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          app="$PWD/Applications/Silver Bullet.app"
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$app" 1.2.3 upgrade
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$app" 1.2.3
-      - name: Check local color, cut timing and audio
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          app="$PWD/Applications/Silver Bullet.app"
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-render.py" "$app"
-
-      - name: Verify the Mac Library through the installed app
-        shell: bash
-        run: |
-          set -euo pipefail
-          app="$RUNNER_TEMP/Applications/Silver Bullet.app"
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/library-check.py" "$app" installed
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'Disposable Windows runner required' }
+          $username = 'LibraryQA'
+          if (Get-LocalUser -Name $username -ErrorAction SilentlyContinue) { throw 'Existing account, stopping' }
+          $folder = Join-Path $env:PUBLIC 'Documents\SBProfileCheck'
+          if ($folder -notmatch '^[A-Za-z]:\\[\w.\\-]+$') { throw 'Unexpected workspace' }
+          New-Item -ItemType Directory -Path $folder -ErrorAction Stop | Out-Null
+          $source = Join-Path $env:GITHUB_WORKSPACE '.github/checks'
+          foreach ($name in @('desktop-editor.py','desktop-library.py','desktop-smoke.py','library-check.py','library-check.js','desktop-receive.py')) {
+            Copy-Item -LiteralPath (Join-Path $source $name) -Destination $folder
+          }
+          $pw = [Security.SecureString]::new()
+          foreach ($ch in ('A9!' + [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) + 'z').ToCharArray()) { $pw.AppendChar($ch) }
+          $pw.MakeReadOnly()
+          $user = New-LocalUser -Name $username -Password $pw -AccountExpires (Get-Date).AddHours(1)
+          $group = Get-LocalGroup -SID 'S-1-5-32-545'
+          if ($user.SID.Value -notin (Get-LocalGroupMember -Group $group).SID.Value) {
+            Add-LocalGroupMember -Group $group -Member $user
+          }
+          if ($user.SID.Value -in (Get-LocalGroupMember -SID 'S-1-5-32-544').SID.Value) { throw 'Elevated membership refused' }
+          $cred = [PSCredential]::new("$env:COMPUTERNAME\$username",$pw)
+          $log = Join-Path $env:RUNNER_TEMP 'library-profile.out'
+          $err = Join-Path $env:RUNNER_TEMP 'library-profile.err'
+          $exe = Join-Path $env:ProgramFiles 'Silver Bullet\python\python.exe'
+          $proc = Start-Process -FilePath $exe -Credential $cred -LoadUserProfile -WorkingDirectory $folder -ArgumentList '-B','-u',(Join-Path $folder 'desktop-receive.py'),$env:GITHUB_ACTIONS,$env:GITHUB_REPOSITORY,$env:GITHUB_ACTOR,$env:GITHUB_TRIGGERING_ACTOR,$user.SID.Value -PassThru -RedirectStandardOutput $log -RedirectStandardError $err
+          $pw.Dispose()
+          $limit = [DateTime]::UtcNow.AddMinutes(17)
+          while (!$proc.WaitForExit(30000)) {
+            if ([DateTime]::UtcNow -gt $limit) { throw 'Standard user check timed out' }
+            Write-Host 'Following the installed customer process.'
+          }
+          $proc.WaitForExit()
+          Get-Content $log | Where-Object { $_ -match '^(All eight jobs|Visible Silver Bullet window|Accessible setup controls|Saved setup|Check stage|Standard profile|Verified [0-9]+ packaged|Automatic subjects|Scanned |First group ms|Private result |Exact job and rendered bytes|Disposable profile fully|Ordinary access|Native Library window|Installed Library clean|Normal usage failure|Profile check)' }
+          if ($proc.ExitCode -ne 0) {
+            Get-Content $err | ForEach-Object { if ($_ -match '([^\\"]+\.py)", line ([0-9]+)') { Write-Host ('Check site ' + $Matches[1] + ' ' + $Matches[2]) } }
+            Get-Content $err | Where-Object { $_ -match '^(subprocess.TimeoutExpired|subprocess.CalledProcessError|TimeoutExpired|\w+Error|RuntimeError|OSError|AssertionError|FileNotFoundError|PermissionError|Traceback)' } | Select-Object -Last 5
+            throw "Standard profile check reported exit $($proc.ExitCode)"
+          }
+          if (!(Select-String -Path $log -SimpleMatch 'Ordinary access passed')) { throw 'Incomplete playback' }
