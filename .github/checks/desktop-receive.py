@@ -19,11 +19,7 @@ def api(path,**options):
 def candidate():
     drafts=json.loads(api("/releases?per_page=100"))
     matches=[r for r in drafts if r["tag_name"]==tag and r["draft"] and r["prerelease"]]
-    assert len(matches)==1
-    if kind=="prepare":
-        assert matches[0]['target_commitish']=="885b2975cb5b0c851099054bf7bbc7382954a1ba" and matches[0]['id']==501872035
-    else:
-        assert matches[0]['target_commitish']==os.environ["GITHUB_SHA"]
+    assert len(matches)==1 and matches[0]['target_commitish']==os.environ["GITHUB_SHA"]
     return matches[0]
 def draft_file(asset,out):
     with out.open("xb") as f:
@@ -33,10 +29,30 @@ win="Silver-Bullet-Setup-1.2.3-Windows-x64.exe"
 mac="Silver-Bullet-1.2.3-macOS-arm64.dmg"
 if kind=="prepare":
     release=candidate()
-    a,=[a for a in release["assets"] if a["name"]==win]
-    assert a["state"]=="uploaded" and a["id"]==962847001 and a["size"]==1471554132 and a["digest"]=="sha256:85c8162c237c63351886046e2ec167a941aa7e72441acc59c14fb46981e5114a"
-    draft_file(a,temp/"setup.exe")
-    print("Verified the unchanged draft installer from the first build.",flush=True)
+    ready=[a for a in release["assets"] if a["name"]==win]
+    if ready:
+        assert len(ready)==1 and ready[0]["state"]=="uploaded"
+        draft_file(ready[0],temp/"setup.exe")
+        print("Reusing the exact installer from the private release.",flush=True)
+    else:
+        data=json.loads(api("/releases/501915002"))
+        assert data["draft"] and data["tag_name"]=="installer-kit-123-218698bf"
+        asset,=data["assets"]
+        assert asset["id"]==963042721 and asset["name"]=="desktop-build.zip"
+        assert asset["digest"]=="sha256:218698bfbf54a3ad45d68219ae52723c71869e8e89c33d59e66a8f1c93540a55"
+        draft_file(asset,temp/"kit.zip")
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a",encoding="utf-8") as out:print("build=yes",file=out)
+        print("Verified private installer build input.",flush=True)
+elif kind=="stage":
+    file=temp/"setup.exe"
+    exe=temp/win
+    assert file.is_file() and 1000000000<file.stat().st_size<2**31
+    assert not any(a["name"]==win for a in candidate()["assets"])
+    os.link(file,exe)
+    subprocess.run(["gh","release","upload","v1.2.3","--repo",repo,str(exe)],check=True,timeout=640)
+    asset,=[a for a in candidate()["assets"] if a["name"]==win]
+    assert asset["state"]=="uploaded" and asset["digest"]=="sha256:"+digest(file) and asset["size"]==file.stat().st_size
+    print("Read back the exact Windows installer in the unpublished release.",flush=True)
 elif kind=="mac":
     asset,=[a for a in candidate()["assets"] if a["name"]==mac]
     assert asset["state"]=="uploaded"

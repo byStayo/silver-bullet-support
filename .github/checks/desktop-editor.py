@@ -279,10 +279,21 @@ def check(base, clip, review=False):
                 finished.set()
 
         def loaded():
-            win.run_js(script)
+            win.run_js("window.sbReport = async value => { await window.pywebview.api.result(value); window.sbReported = true; };\n" +
+                           script.replace("window.pywebview.api.result(", "window.sbReport("))
 
         def finish():
-            finished.wait(145)
+            import time
+            if finished.wait(145):
+                # The native callback fires just before the WebView2 promise resolves.
+                # Keep the view alive until that final response reaches the page.
+                end=time.monotonic()+3
+                while time.monotonic()<end:
+                    if win.evaluate_js("window.sbReported === true"):
+                        break
+                    time.sleep(.05)
+                else:
+                    result.clear()
             win.destroy()
 
         webview.settings["ALLOW_FILE_URLS"] = False

@@ -88,9 +88,20 @@ def open_window(base, entry, script=TOUR, timeout=180):
                 done.set()
         def loaded():
             if urlsplit(win.get_current_url()).netloc==parsed.netloc:
-                win.run_js(script)
+                win.run_js("window.sbReport = async value => { await window.pywebview.api.result(value); window.sbReported = true; };\n" +
+                           script.replace("window.pywebview.api.result(", "window.sbReport("))
         def finish():
-            done.wait(timeout-10)
+            import time
+            if done.wait(timeout-10):
+                # The native callback fires just before the WebView2 promise resolves.
+                # Keep the view alive until that final response reaches the page.
+                end=time.monotonic()+3
+                while time.monotonic()<end:
+                    if win.evaluate_js("window.sbReported === true"):
+                        break
+                    time.sleep(.05)
+                else:
+                    result.clear()
             win.destroy()
         webview.settings["ALLOW_FILE_URLS"]=False
         win=webview.create_window("Library check",url,js_api=Verdict(),width=1160,height=800)

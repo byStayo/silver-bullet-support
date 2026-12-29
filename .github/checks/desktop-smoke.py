@@ -223,7 +223,7 @@ def check_editor():
     common = {k:v for k,v in manifest["files"].items() if not k.startswith("tools/inspo-runtime/")}
     assert len(common) == 622
     shared = hashlib.sha256(json.dumps(dict(files=common, version=version), sort_keys=True).encode()).hexdigest()
-    assert shared == "f0ac41962eb4b17199039a49414d12f47f8169cdb5d7d4c25ab967c81e7b1919"
+    assert shared == "34abf2da87d837a8361cb78417347cd7085343a36830d95695552df980599780"
     page = c.get(base + "/make", timeout=15)
     assert page.status_code == 200 and page.text.count('href="/static/subject-editor.html"') == 1
     assert 'id="match-open"' in page.text and '/static/match-review.js' in page.text
@@ -256,9 +256,9 @@ def check_editor():
     if mode in ("clean","upgrade"):
         script = Path(__file__).with_name("desktop-editor.py")
         raw = script.read_bytes()
-        valid = {"a68de781525414f05115d4a932d0387001d5a772a2d24159dd8e2fa128a76173"}
+        valid = {"37012b29fdb5564a0ba1e5e499cd696ff61f3ec5961896dfc046b5ffce933eee"}
         if win:
-            valid.add("4b0bd957a0fbe58016d79c93597250e412fae625a09469d5e9c750374e26d710")
+            valid.add("b11e88a6bb60dcd2726697c1d0ae4a4a7e6be1388ae5da85dbf50a69fd7ffd2e")
         assert hashlib.sha256(raw).hexdigest() in valid, "Unexpected playback script"
         command = [sys.executable,"-B","-u",str(script),base,str(ffmpeg)]
         if mode == "clean":
@@ -429,7 +429,7 @@ def library_readback():
 
 
     script = Path(__file__).with_name("desktop-library.py")
-    assert hashlib.sha256(script.read_bytes()).hexdigest() in ({"73a775e12844d917717c5fe2c557f44ee6c06858f59a39fd267fff13fdab6171"} | ({"fb1a70c71020fa8548fd22aa8b795f39d0c19d9ba66ccf51c741d2c772dc7077"} if win else set()))
+    assert hashlib.sha256(script.read_bytes()).hexdigest() in ({"190fc3969a28375599c01df4b28f17d2a1eea4c7af45db570362d92c15dd2610"} | ({"a23a0e11e89e2e38a6a91ca1ec625f7993e3d7cae6da845be1d422f399e75a28"} if win else set()))
     child = {**env, "SILVER_BULLET_APP":"1","SILVER_BULLET_BUNDLE":str(bundle)}
     ticket = subprocess.check_output([sys.executable,"-B","-m","desktop.entry",str(urllib.parse.urlsplit(base).port)],cwd=studio,env=child,timeout=45)
     subprocess.run([sys.executable,"-B","-u",str(script),base],input=ticket,env=env,cwd=work,timeout=195,check=True)

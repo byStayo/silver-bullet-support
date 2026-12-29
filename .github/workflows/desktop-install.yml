@@ -43,6 +43,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python -B .github/checks/desktop-receive.py prepare
+      - name: Build and verify the offline Windows update
+        if: steps.private.outputs.build == 'yes'
+        timeout-minutes: 22
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inputPath = Join-Path $env:RUNNER_TEMP 'prepared-update'
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP\kit.zip" -DestinationPath $inputPath
+          $vs = & (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe') -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "Windows SDK tools unavailable" }
+          $command = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          Set-Location $inputPath
+          $builder = @"
+          @echo off
+          call "$command" -arch=amd64 -host_arch=amd64 -no_logo
+          if errorlevel 1 exit /b 1
+          python -B -u win-kit.py 94eec73b7877db6a9de7914dacefe1050301172892c801b432b6946c0cc01d0c 34abf2da87d837a8361cb78417347cd7085343a36830d95695552df980599780
+          "@
+          $builder | Set-Content -Encoding ascii -Path .\build.cmd
+          & .\build.cmd
+          if ($LASTEXITCODE -ne 0) { throw 'Windows build stopped before installation' }
+      - name: Keep the verified setup file in the unpublished release
+        if: steps.private.outputs.build == 'yes'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -B .github/checks/desktop-receive.py stage
       - name: Fetch the public Windows download
         if: github.ref == 'refs/tags/v1.2.3'
         shell: pwsh
@@ -77,6 +104,18 @@ jobs:
           $script = Join-Path $env:GITHUB_WORKSPACE '.github/checks/desktop-render.py'
           & "$root\python\python.exe" -B -u $script "$root"
           if ($LASTEXITCODE -ne 0) { throw 'Render verification failed' }
+      - name: Verify a registered movie and reject changed and unauthorized video
+        shell: pwsh
+        run: |
+          $root = "$env:ProgramFiles\Silver Bullet"
+          & "$root\python\python.exe" -B -u "$env:GITHUB_WORKSPACE\.github\checks\library-check.py" "$root" probe
+          if ($LASTEXITCODE -ne 0) { throw 'Library customer check failed' }
+      - name: Run the complete Library to private movie journey in WebView2
+        shell: pwsh
+        run: |
+          $root = "$env:ProgramFiles\Silver Bullet"
+          & "$root\python\python.exe" -B -u "$env:GITHUB_WORKSPACE\.github\checks\library-check.py" "$root" installed
+          if ($LASTEXITCODE -ne 0) { throw 'Library customer check failed' }
       - name: Reopen a library from the previous Windows release after updating
         shell: pwsh
         run: |
@@ -186,7 +225,7 @@ jobs:
           set -euo pipefail
           cd .github/checks
           echo "f632102bda6f041c5c33b077196094930670fea190b414e066edd0fde0972655  mac-window.swift" | shasum -a 256 -c -
-          echo "a68de781525414f05115d4a932d0387001d5a772a2d24159dd8e2fa128a76173  desktop-editor.py" | shasum -a 256 -c -
+          echo "37012b29fdb5564a0ba1e5e499cd696ff61f3ec5961896dfc046b5ffce933eee  desktop-editor.py" | shasum -a 256 -c -
           xcrun swiftc -parse-as-library -swift-version 5 mac-window.swift -o mac-window
           python3 -B -c 'import ast,pathlib; [ast.parse(pathlib.Path(p).read_text()) for p in ("desktop-editor.py","desktop-smoke.py","desktop-receive.py","desktop-library.py")]'
       - name: Create a disposable library with the previous Mac release
@@ -258,3 +297,10 @@ jobs:
           cd "$RUNNER_TEMP"
           app="$PWD/Applications/Silver Bullet.app"
           "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-render.py" "$app"
+
+      - name: Verify the Mac Library through the installed app
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/Applications/Silver Bullet.app"
+          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/library-check.py" "$app" installed
