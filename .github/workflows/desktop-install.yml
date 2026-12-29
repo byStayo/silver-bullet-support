@@ -23,11 +23,15 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/checks
-      - name: Verify the public Mac runtime used for the browser check
+      - name: Locate the native movie generator on the cloud Mac
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
+          if command -v ffmpeg >/dev/null; then
+            echo "MOVIE_TOOL=$(command -v ffmpeg)" >> "$GITHUB_ENV"
+            exit 0
+          fi
           file=Silver-Bullet-1.1.5-Glide-macOS-arm64.dmg
           curl --fail --silent --show-error --location --output "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.5/$file"
           echo "25a1120dd66f6240153be11ad75df1a14f264bda06aa783fc6fd0ecf6941d4d5  $file" | shasum -a 256 -c -
@@ -42,6 +46,7 @@ jobs:
           app="$PWD/Applications/Silver Bullet.app"
           codesign --verify --deep --strict "$app"
           spctl --assess --type execute --verbose=2 "$app"
+          echo "MOVIE_TOOL=$app/Contents/Resources/bin/ffmpeg" >> "$GITHUB_ENV"
       - name: Play the official browser download in a disposable Mac WebKit window
         shell: bash
         run: |
@@ -52,4 +57,5 @@ jobs:
           cd browser-fixture
           curl -qfsSL --proto '=https' --max-time 30 --max-filesize 250000 -o Web/Silver-Bullet.html 'https://bystayo.github.io/silver-bullet-support/Silver-Bullet.html?release=69867ca59b45'
           echo '69867ca59b45f57b2e85c0d4cb5420cd638b26295317cdef89067891ebadde6a  Web/Silver-Bullet.html' | shasum -a 256 -c -
-          env -i HOME="$PWD" TMPDIR="$RUNNER_TEMP" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$app"
+          test -x "$MOVIE_TOOL"
+          env -i HOME="$PWD" TMPDIR="$RUNNER_TEMP" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 /usr/bin/python3 -IBu "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$MOVIE_TOOL"
