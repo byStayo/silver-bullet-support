@@ -6,6 +6,59 @@ from pathlib import Path
 from threading import Event
 from urllib.parse import urlsplit
 
+CAROUSEL = r"""
+(async () => {
+  let phase = 'card';
+  const wait = async (f, seconds=25) => {
+    const until = Date.now() + 1000*seconds;
+    while (Date.now() < until) {
+      if (f()) return;
+      await new Promise(r => setTimeout(r, 40));
+    }
+    throw Error();
+  };
+  const card = () => document.querySelector('#films [data-code="xSeries0001"]');
+  const button = label => [...card().querySelectorAll('button')].find(b => b.textContent.trim()===label && !b.disabled);
+  const choose = index => {
+    const picker=card().querySelector('.carousel select');
+    picker.value=String(index);
+    picker.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  try {
+    await wait(()=>card() && button('Make carousel') && card().querySelector('video').readyState>=1,45);
+    const video = card().querySelector('video');
+    video.muted=true;
+    video.currentTime=1.25;
+    await wait(()=>!video.seeking && Math.abs(video.currentTime-1.25)<.05);
+    phase='open';
+    button('Make carousel').click();
+    await wait(()=>card().querySelectorAll('.carousel option').length===3);
+    if (card().querySelector('.carousel select').value!=='1') throw Error();
+    phase='preview';
+    let max=0;
+    const observe=()=>{if(!video.paused && !video.seeking) max=Math.max(max,video.currentTime)};
+    const clock=setInterval(observe,12);
+    button('Play slide').click();
+    await wait(()=>max>1.15 && video.paused && !video.seeking && Math.abs(video.currentTime-1.5)<.05 && button('Play slide'));
+    clearInterval(clock);
+    if (max>2.15) throw Error();
+    phase='choices';
+    choose(0); button('Photo').click();
+    choose(2); button('Photo').click();
+    const summary=()=>card().querySelector('.carousel [role="status"]').textContent;
+    if (!summary().includes('2 photos') || !summary().includes('1 video')) throw Error();
+    phase='save';
+    button('Save slides').click();
+    await wait(()=>summary().includes('3 slides saved') || card().querySelector('.carousel [role="alert"]:not([hidden])'),70);
+    if (!summary().includes('3 slides saved')) throw Error();
+    phase='return';
+    button('Done').click();
+    await wait(()=>!card().querySelector('.carousel') && video.controls && video.loop && !video.seeking && Math.abs(video.currentTime-1.25)<.05);
+    window.pywebview.api.result({ok:true, end:max});
+  } catch (_) { window.pywebview.api.result(phase); }
+})();
+"""
+
 TRIAL = r"""
 (() => {
   const by = id => document.getElementById(id);
@@ -202,7 +255,7 @@ def check(base, clip, review=False):
         entry = sys.stdin.readline().strip()
         assert entry and "\n" not in entry
         url = base + "/make#entry=" + quote(entry, safe="")
-        script = REVIEW.replace('"REVIEW_PACKET"', json.dumps(packet(sys.argv[2])))
+        script = CAROUSEL if sys.argv[3:]==["carousel"] else REVIEW.replace('"REVIEW_PACKET"', json.dumps(packet(sys.argv[2])))
     else:
         url = base + "/static/subject-editor.html"
         script = TRIAL.replace("MOVIE_BASE64", base64.b64encode(clip.read_bytes()).decode("ascii"))
@@ -227,6 +280,13 @@ def check(base, clip, review=False):
     )
     win.events.loaded += loaded
     webview.start(finish, private_mode=True)
+    if sys.argv[3:]==["carousel"]:
+        if len(result)!=1 or not isinstance(result[0],dict):
+            allowed = ("card","open","preview","choices","save","return")
+            raise RuntimeError("Carousel failed at "+(result[0] if result and result[0] in allowed else "bridge"))
+        assert result[0]["ok"] and 1.15 < result[0]["end"] <= 2.15
+        print("Make carousel opened at the current shot, previewed it, saved photo-video-photo and restored 1.25 s.", flush=True)
+        return
     if review:
         if len(result) != 1 or not isinstance(result[0],dict):
             safe = {"make","review-entry","open-packet","normal-speed","review-gate"}
@@ -245,7 +305,7 @@ def check(base, clip, review=False):
 
 if __name__ == "__main__":
     filename=Path.cwd()/"Editor-source.mp4"
-    review = sys.argv[3:] == ["review"]
+    review = sys.argv[3:] in (["review"],["carousel"])
     if not review:
         source(sys.argv[2], filename)
     check(sys.argv[1], filename, review)

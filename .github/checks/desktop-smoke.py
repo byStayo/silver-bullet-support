@@ -217,13 +217,13 @@ def safe_diagnostics():
 
 
 def check_editor():
-    if version != "1.2.1":
+    if version != "1.2.2":
         return
-    assert len(manifest["files"]) == 620
+    assert len(manifest["files"]) == 621
     common = {k:v for k,v in manifest["files"].items() if not k.startswith("tools/inspo-runtime/")}
-    assert len(common) == 618
+    assert len(common) == 619
     shared = hashlib.sha256(json.dumps(dict(files=common, version=version), sort_keys=True).encode()).hexdigest()
-    assert shared == "4721362a6dac14f6208ab9a315fc9bb15b09c11864bf8e088f60a8681d91f1d5"
+    assert shared == "9529f397efc9ecc5a5a4e90afd881dc84cf559051146dfe631a895e99e1141be"
     page = c.get(base + "/make", timeout=15)
     assert page.status_code == 200 and page.text.count('href="/static/subject-editor.html"') == 1
     assert 'id="match-open"' in page.text and '/static/match-review.js' in page.text
@@ -256,9 +256,9 @@ def check_editor():
     if mode in ("clean","upgrade"):
         script = Path(__file__).with_name("desktop-editor.py")
         raw = script.read_bytes()
-        valid = {"82b73af20d7e141b6206cdc6b563c52dde92ee0ad3d531602f9c4528c2c65266"}
+        valid = {"72e26838a4c5a0991e0ee91e9fb4444a6821eabdb8ffb278357485370053f366"}
         if win:
-            valid.add("d11ee0fe5d4402f4a996301ee7af35cae1380040e9d03b8de825f826f510da8f")
+            valid.add("38fade1a984334220395f122777732590a01355ae3b5ddbd5fa56411d7cbf729")
         assert hashlib.sha256(raw).hexdigest() in valid, "Unexpected playback script"
         command = [sys.executable,"-B","-u",str(script),base,str(ffmpeg)]
         if mode == "clean":
@@ -275,8 +275,83 @@ def check_editor():
 
 
 
+def check_carousel():
+    if version != "1.2.2":
+        return
+    assert mode in ("clean", "upgrade") and data.parent == work
+    code = "xSeries0001"
+    root = data / "Reel Starter"
+    parent = root / "films" / code
+    parent.mkdir(parents=True)
+    original = parent / (code + ".mp4")
+    subprocess.run([str(ffmpeg),"-nostdin","-v","error","-threads","1","-filter_threads","1",
+        "-f","lavfi","-i","testsrc2=size=192x320:rate=30",
+        "-f","lavfi","-i","sine=frequency=560:sample_rate=48000","-t","3","-c:a","aac",
+        "-c:v","libx264","-threads","1","-g","48","-crf","14","-pix_fmt","yuv420p",
+        "-color_range","tv","-color_primaries","bt709","-color_trc","bt709","-colorspace","bt709",
+        "-movflags","+faststart",str(original)],check=True,timeout=30)
+    digest = hashlib.sha256(original.read_bytes()).hexdigest()
+    shots = [dict(shot=i+1,frames=[i*30+1,(i+1)*30]) for i in range(3)]
+    (parent/"manifest.json").write_text(json.dumps(dict(sha256=digest, fps="30",frames=90,shots=shots,status="for review")))
+    finished = root/"finished.json"
+    old = json.loads(finished.read_bytes()) if finished.is_file() else {}
+    assert code not in old
+    finished.write_text(json.dumps(old | {code:dict(sha256=digest,title="Three shots",at=time.time())}))
+    child = {**env, "SILVER_BULLET_APP":"1","SILVER_BULLET_BUNDLE":str(bundle)}
+    # Put one completed synthetic input into the disposable app's normal Make feed.
+    subprocess.run([sys.executable,"-B","-c", """
+from studio import my_reels, store, testers
+with store.transaction() as con:
+    result=my_reels.share_video(con, testers.OWNER, 'xSeries0001', name='Three shots')
+    assert result['code']=='xSeries0001' and not result['duplicate']
+    assert con.execute("UPDATE studio_reel_work SET status='analyzed' WHERE code=? AND fresh=1",('xSeries0001',)).rowcount==1
+"""],cwd=studio,env=child,timeout=45,check=True)
+    picked = next(row for row in info()["films"] if row["code"]==code)
+    assert picked["film"]["sha256"]==digest and picked["film"]["carousel"]
+    request = dict(action="carousel",code=code,version=digest)
+    denied = requests.Session()
+    denied.trust_env = False
+    assert denied.post(base+"/api/desktop",json=request,headers={"Origin":base},timeout=20).status_code in (401,403)
+    selection = c.post(base+"/api/desktop",json=request,timeout=20).json()
+    assert [s["start"] for s in selection["slides"]]==[0,1,2]
+    port = urllib.parse.urlsplit(base).port
+    ticket = subprocess.check_output([sys.executable,"-B","-m","desktop.entry",str(port)],cwd=studio,env=child,timeout=45)
+    script = Path(__file__).with_name("desktop-editor.py")
+    subprocess.run([sys.executable,"-B","-u",str(script),base,str(ffmpeg),"carousel"],
+                   input=ticket,env=env,cwd=work,timeout=210,check=True)
+    folder, = [p for p in (root/"Carousels").iterdir() if p.is_dir()]
+    slides = folder/"Slides"
+    names = ["01.png","02.mp4","03.png"]
+    assert sorted(p.name for p in slides.iterdir() if not p.name.startswith("."))==names
+    from PIL import Image
+    for name,frame in (("01.png",15),("03.png",75)):
+        with Image.open(slides/name) as im:
+            raw = subprocess.check_output([str(ffmpeg),"-nostdin","-v","error","-threads","1","-filter_threads","1",
+                "-i",str(original),"-vf",f"select=eq(n\\,{frame}),format=rgb24","-frames:v","1","-threads","1","-f","rawvideo","-"],timeout=25)
+            assert im.size==(192,320) and im.tobytes()==raw
+    probe = ffmpeg.with_name("ffprobe.exe" if win else "ffprobe")
+    tracks = json.loads(subprocess.check_output([str(probe),"-v","error","-count_frames","-show_streams","-of","json",str(slides/names[1])],timeout=25))["streams"]
+    assert [(s["codec_type"],s["codec_name"]) for s in tracks]==[("video","h264"),("audio","aac")]
+    assert int(tracks[0]["nb_read_frames"])==30 and all(abs(float(s["duration"])-1)<.001 for s in tracks)
+    print("Installed Make verified both photos pixel for pixel and 30 video frames with one second of audio.",flush=True)
+    return root,original,digest,selection,request,{p:hashlib.sha256(p.read_bytes()).hexdigest() for p in (slides/n for n in names)}
+
+
+def check_saved_slides(result):
+    if result is None:
+        return
+    root,original,digest,selection,request,files=result
+    assert hashlib.sha256(original.read_bytes()).hexdigest()==digest
+    assert c.post(base+"/api/desktop",json=request,timeout=20).json()==selection
+    act("save-carousel",code=request["code"],version=digest,selection=selection["selection"],formats=["photo","video","photo"])
+    assert len([p for p in (root/"Carousels").iterdir() if p.is_dir()])==1
+    assert all(hashlib.sha256(p.read_bytes()).hexdigest()==h for p,h in files.items())
+    assert hashlib.sha256(original.read_bytes()).hexdigest()==digest
+    print("After quit and reopen, three ordered slides and original preserved, no duplicate on save.",flush=True)
+
+
 def check_appearance():
-    if version != "1.2.1":
+    if version != "1.2.2":
         return
     assert json.loads((studio / "app-files.json").read_bytes()) == manifest
     expected = {
@@ -309,10 +384,10 @@ else:
     assert os.environ.get("GITHUB_ACTIONS") == "true"
     saved = Path(os.environ["RUNNER_TEMP"]) / "Silver Bullet Upgrade QA"
     if mode == "seed":
-        assert version in ("1.1.5","1.2.0")
+        assert version in ("1.1.5","1.2.0","1.2.1")
         saved.mkdir()
     else:
-        assert version == "1.2.1" and saved.is_dir()
+        assert version == "1.2.2" and saved.is_dir()
     profile = contextlib.nullcontext(saved)
 
 with profile as tmp:
@@ -366,7 +441,7 @@ with profile as tmp:
         )
     else:
         before = json.loads((studio / "app-files.json").read_bytes())
-        assert before["version"] in ("1.1.5","1.2.0")
+        assert before["version"] in ("1.1.5","1.2.0","1.2.1")
         assert before["files"]["web/mark.svg"] == manifest["files"]["web/mark.svg"]
         assert sha_file.read_text() == hashlib.sha256(movie.read_bytes()).hexdigest()
     contents = movie.read_bytes()
@@ -392,6 +467,11 @@ with profile as tmp:
             until(running, 105, "all eight jobs after upgrade")
             if win:
                 window_status()
+            slides_result = check_carousel()
+            quit_app()
+            proc = start()
+            base, c, act, info = session()
+            check_saved_slides(slides_result)
             quit_app()
             assert movie.read_bytes() == contents
             print("Upgrade retained the profile, folder, both clips and seeking", flush=True)
@@ -448,6 +528,7 @@ with profile as tmp:
         assert running()
         if win:
             window_status()
+        slides_result = check_carousel()
         quit_app()
         proc = start()
         base, c, act, info = session()
@@ -458,6 +539,7 @@ with profile as tmp:
             and len(state["footage"]["folders"]) == 1
         )
         until(lambda: len(rows()) == 2, 90, "saved media")
+        check_saved_slides(slides_result)
         quit_app()
         assert movie.read_bytes() == contents
         if mode == "seed":
