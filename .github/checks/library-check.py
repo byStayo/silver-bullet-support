@@ -1,91 +1,52 @@
-"""Generate an offline validation set of animated coastal scenes. Each is original test input."""
+"""Ten views for offline QA from the National Park Service, each marked Public domain:Full Granting Rights.
+Original credits and record: https://npgallery.nps.gov/AssetDetail/{id}
+The app gets only silent MP4 files. Metadata and names do not enter the test.
+"""
 from pathlib import Path
-from PIL import Image, ImageDraw
+import subprocess,hashlib,re,contextlib
+import requests
+from PIL import Image
 import numpy as np
-from math import sin,cos,pi
-import subprocess,random
-
-def scene(i,folder):
-    r=random.Random(7913+i)
-    W,H=640,480
-    y,x=np.indices((H,W),dtype=np.float32)
-    dusk=i%4==1
-    horizon=r.randrange(142,301)
-    depth=np.clip((y-horizon)/(H-horizon),0,1)
-    sky=np.clip(y/horizon,0,1)
-    def mix(a,b,v):
-        return np.array(a)+(np.array(b)-np.array(a))*v[:,:,None]
-    top=[(7,86,156),(67,46,119),(0,143,195),(70,116,150)][i%4]
-    bottom=[(220,240,255),(255,160,77),(182,235,245),(190,207,210)][i%4]
-    waterA=[(16,107,165),(130,80,95),(15,174,177),(54,109,130)][i%4]
-    waterB=[(5,38,85),(29,31,63),(7,68,122),(17,45,59)][i%4]
-    rgb=mix(top,bottom,sky)
-    sunx=r.randint(40,590)
-    suny=horizon-r.randint(16,77)
-    light=np.exp(-((x-sunx)**2+(y-suny)**2)/(8700 if dusk else 6300))
-    rgb+=light[:,:,None]*(83 if dusk else 23)
-    sea=mix(waterA,waterB,depth)
-    noise=np.random.default_rng(4500+i)
-    chop=(np.sin(y*1.42+np.sin(x*.048+y*.032)*1.5)+np.sin(y*.3+x*.013)+2.2*np.sin(y*2.74+x*.02)+noise.normal(size=x.shape)*.37)
-    sea+=np.maximum(0,chop-1.7)[:,:,None]*(9+9*depth[:,:,None])
-    sea+=np.exp(-((x-sunx)/(20+depth*74))**2)[:,:,None]*np.maximum(chop,0)[:,:,None]*(34 if dusk else 14)
-    rgb=np.where(y[:,:,None]<horizon,rgb,sea)
-    im=Image.fromarray(np.uint8(np.clip(rgb,0,255)))
-    d=ImageDraw.Draw(im)
-    if dusk:d.ellipse((sunx-21,suny-21,sunx+21,suny+21),fill=(255,241,143))
-    for j in range(r.randint(4,11)):
-        a=r.randint(-50,W); b=r.randint(24,horizon-48)
-        for k in range(10):
-            px=a+r.randint(-30,34);h=r.randint(4,12)
-            d.ellipse((px-22,b-h,px+22,b+h//3),fill=(251,202,149) if dusk else (235,242,246))
-    flip=i%2==1
-    base=r.randint(horizon+42,419)
-    cx=[139,318,473,87,405,242][i%6]
-    for k in range(3):
-        sl=r.uniform(.25,1.02)
-        u=r.uniform(.04,.15)
-        ridge=[(a,base-9+int((a-cx)*sl)+int(10*sin(a*u)+8*sin(a*.009))+r.randint(0,9)+k*24) for a in range(0,660,7)]
-        d.polygon(ridge+[(660,H),(0,H)],fill=[(87,112,56),(97,86,77),(48,53,56)][k] if not dusk else [(68,50,63),(41,33,58),(26,25,42)][k])
-    scale=r.uniform(.69,1.23)
-    height=min(base-39,int((158+35*(i%3))*scale))
-    width=int(height*.116)
-    up=base-height
-    alabaster=(248,245,224) if not dusk else (211,170,132)
-    red=(190,40,25) if not dusk else (113,37,33)
-    rail=(38,45,55)
-    def w(t):return int(width*(.62+.52*t))
-    for row in range(9):
-        lo,hi=row/9,(row+1)/9
-        y0=round(up+height*lo);y1=round(up+height*hi)
-        color=red if (row in ((2,3,6,7) if i%3==0 else (3,4)) and i%5!=0) else alabaster
-        d.polygon([(cx-w(lo),y0),(cx+w(lo),y0),(cx+w(hi),y1),(cx-w(hi),y1)],fill=color)
-        d.polygon([(cx+w(lo)//2,y0),(cx+w(lo),y0),(cx+w(hi),y1),(cx+w(hi)//2,y1)],fill=tuple(int(v*.74) for v in color))
-    for j in [1,4,7]:
-        a=up+height*j//9
-        d.rectangle((cx-3,a,cx+3,a+9),fill=rail)
-    d.rectangle((cx-6,base-23,cx+6,base),fill=rail)
-    d.rectangle((cx-width,up-6,cx+width,up),fill=rail)
-    t=max(10,int(width*.68))
-    d.rectangle((cx-t,up-t-9,cx+t,up-7),fill=(255,231,154),outline=rail,width=3)
-    for j in [-1,0,1]:
-        a=cx+j*t//2; d.line((a,up-t-9,a,up-7),fill=rail,width=2)
-    d.polygon([(cx-t-5,up-t-9),(cx+t+5,up-t-9),(cx,up-2*t-12)],fill=red)
-    d.line((cx,up-2*t-19,cx,up-2*t-10),fill=rail,width=2)
-    if i%3:
-        dx=max(38,cx-width-47)
-        d.rectangle((dx-32,base-36,dx+32,base),fill=alabaster)
-        d.polygon([(dx-40,base-36),(dx+39,base-36),(dx+18,base-53),(dx-20,base-53)],fill=red)
-        for b in [-20,-4,12]:d.rectangle((dx+b,base-25,dx+b+8,base-12),fill=rail)
-    if flip:im=im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-    file=folder/f"fixture-{i:02d}.png";im.save(file)
-    return file
+import sqlite3,collections
+VIEWS=[
+    ("66b4306d-1dd8-b71b-0bf1-9cd1903e31f7","251c69985448d13a7a6574fe83be8ec12aec3a51b541377c76377659bd49468b"),  # NPS Photo
+    ("40024ae7-5f9b-4e92-b8b8-bd3ca0375767","40dcfc799d7f63ad44b118b7912cbbf3839cdca7392d504e90a04dbb8a2fe14a"),  # NPS / Brittni Connell
+    ("cefdc897-899a-4776-93c2-56c580553332","35a6337acabef2fa027283c2343bd0b8a797760de606474f764fad92e5efe8ef"),  # NPS Photo / Anela Ramos Kopshever
+    ("4283dda6-1dd8-b71b-0bb4-6b26cd6566ed","aeacab5e27e819c20aaa5332065fa8509d7b8efb660fbeaaa2b2aca7c9ecfd99"),  # NPS
+    ("3d0a37ab-9b32-4644-931c-7d145c90b995","55b6802b9957344600b2f19a03542da5e4d75c40babec55144a8b4f7085f1952"),  # NPS Photo
+    ("7fb465bb-b94b-4d90-83c0-6b224d6319bc","e3ecb41a3957975075dc45ff6a1345dd14d76d37739144c0fd3623c64810f00f"),  # NPSPhoto
+    ("8fc76911-1dd8-b71b-0b0c-44001ad49d55","9dce27992378a23316f2f91cda5de813fc19a149dc91bb9be0a7813518edfbfc"),  # NPS / Matthew Lambert
+    ("5fe39c25-1dd8-b71b-0be1-44fd956faf7b","6dc323f99eb39d4fb7582f7a6f0df1c3eb6c89d08b62bd49120e1da574f6f4d6"),  # NPS
+    ("be6a9b38-3ef4-475a-9d1c-265bcb8ab675","2ac349ccebbec88c5c8a7d3ffeb580406ba6089a1553e72f331d4b581866cd76"),  # National Park Service photograph by Kirke Wrench (Golden Gate National Recreation Area,
+    ("0f1b28b5-3225-4483-b6ff-35d290fb34de","569c881527e7fd9ed3215374c425bdfc3a53dd21bd8a30fd240a6acea9dc78a3"),  # NPS
+]
 def make(folder,ffmpeg):
     folder.mkdir()
-    for i in range(10):
-        frame=scene(i,folder.parent)
+    for i,(asset,expected) in enumerate(VIEWS):
+        assert re.fullmatch("[0-9a-f-]{36}",asset)
+        url="https://npgallery.nps.gov/GetAsset/"+asset+"/proxymdres.jpg"
+        frame=folder.parent/f"view-{i:02d}.jpg"
+        response=requests.get(url,timeout=16,allow_redirects=False)
+        assert response.status_code==200 and hashlib.sha256(response.content).hexdigest()==expected,("public fixture",i,response.status_code)
+        frame.write_bytes(response.content)
+        with Image.open(frame) as image:
+            assert image.format=="JPEG" and max(image.size)<=2000
         target=folder/f"Camera-{i:02d}.mp4"
-        filt="crop=588:444:x='8+19*t/4':y='8+6*sin(t)',scale=640:480:flags=bicubic,format=yuv420p"
-        subprocess.run([str(ffmpeg),"-v","error","-nostdin","-threads","1","-filter_threads","1","-framerate","30","-loop","1","-i",str(frame),"-vf",filt,"-an","-t","4","-c:v","libx264","-threads","2","-crf","16","-g","30","-color_primaries","bt709","-color_trc","bt709","-colorspace","bt709","-movflags","+faststart",str(target)],check=True,timeout=35)
+        filt="scale=864:648:force_original_aspect_ratio=increase,crop=800:600:x='(iw-ow)/2-20+10*t':y='(ih-oh)/2',format=yuv420p"
+        subprocess.run([str(ffmpeg),"-v","error","-nostdin","-threads","1","-filter_threads","1","-framerate","30","-loop","1","-i",str(frame),"-vf",filt,"-an","-t","4","-c:v","libx264","-threads","2","-crf","16","-g","30","-map_metadata","-1","-color_primaries","bt709","-color_trc","bt709","-colorspace","bt709","-movflags","+faststart",str(target)],check=True,timeout=35)
+
+def measure(index,board):
+    matches=collections.Counter()
+    for row in board["rows"]:
+        matches.update(q.get('subject') for q in row.get("matches",[]))
+    print("Observed scene categories",dict(matches),flush=True)
+    vectors=[np.load(p,allow_pickle=False) for p in (index/"vectors").glob("*.npy")]
+    print("Feature rows",sorted(len(x) for x in vectors),"distinct",len(set(hashlib.sha256(x.tobytes()).digest() for x in vectors)),flush=True)
+    with contextlib.closing(sqlite3.connect((index/"subjects-v1.sqlite").resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        marks=[m for raw, in db.execute("SELECT summary FROM clips") for m in json.loads(raw)]
+    print("Saved subjects",dict(collections.Counter(str(m["subject"]) for m in marks)),"posters",len(set(m["picture"] for m in marks)),flush=True)
+    coast=[m for m in marks if m["subject"]=="coast"]
+    print("Different scene pairs",[(int(a["sketch"])^int(b["sketch"])).bit_count() for i,a in enumerate(coast) for b in coast[:i]][:15],flush=True)
 
 """Use a newly installed program with a disposable profile. Fixtures and all output stay on this runner."""
 import hashlib, json, os, sys, runpy, time, subprocess, tempfile, urllib.parse, re, traceback
@@ -188,7 +149,35 @@ def log_diagnostics():
         index=data/"Reel Remake"/"library"
         print('Camera files indexed',len(json.loads((index/"clips.json").read_bytes())),'vectors',len(list((index/"vectors").glob("*.npy"))),'subject index present',(index/"subjects-v1.sqlite").exists(),flush=True)
     except Exception:pass
-with tempfile.TemporaryDirectory(prefix='Desktop Library QA ') as place:
+@contextlib.contextmanager
+def isolated_home(*args,**kwargs):
+    # The isolated WebKit profile can finish its last preferences write after exit.
+    import errno
+    owner=tempfile.TemporaryDirectory(*args,**kwargs)
+    root=Path(owner.name).resolve()
+    assert root == Path(owner.name).resolve() and root != Path.home().resolve()
+    try:
+        yield owner.name
+    finally:
+        pidfile=root/"App data"/"running.json"
+        if pidfile.is_file() and json.loads(pidfile.read_bytes()):
+            raise RuntimeError("A worker was still listed after quit.")
+        until_closed=time.monotonic()+12
+        while True:
+            try:
+                owner.cleanup()
+                if root.exists():
+                    # TemporaryDirectory detaches its finalizer on the first attempt.
+                    import shutil
+                    shutil.rmtree(root)
+                assert not root.exists()
+                print("Disposable profile fully removed after exit.",flush=True)
+                break
+            except OSError as error:
+                if error.errno not in (errno.ENOTEMPTY,errno.EBUSY,errno.EACCES) or time.monotonic()>=until_closed:raise
+                time.sleep(.25)
+
+with isolated_home(prefix='Desktop Library QA ') as place:
     work=Path(place)
     data=work/"App data";studio=data/"Studio"
     env={k:v for k,v in os.environ.items() if not k.startswith(("SILVER_BULLET","STUDIO_","GITHUB","GH_","PYTHON","OPENAI","CLAUDE","CODEX","ANTHROPIC","ACTIONS_","REEL_"))}
@@ -207,9 +196,10 @@ with tempfile.TemporaryDirectory(prefix='Desktop Library QA ') as place:
         call("add-folder",path=str(camera))
         board=wait(catalog,240,"subject indexing and generated posters")
         print("Scanned",len(board["rows"]),"generated camera files in",round(time.monotonic()-t,2),"s.",flush=True)
+        measure(data/"Reel Remake"/"library",board)
         print("Automatic subjects",[(g['id'],len(g['clips']),g['picks']) for g in board['subjects']],flush=True)
         assert board["subjects"],"The automatic scanner did not find a three-view subject."
-        group=next((g for g in board['subjects'] if g["id"]=="coast"),board["subjects"][0])
+        group=next(g for g in board["subjects"] if g["id"]=="coast")
         assert 3<=group["picks"]<=len(group["clips"])<=len(originals)
         assert re.fullmatch("[a-z]+",group["id"])
         for clip in group["clips"]:
