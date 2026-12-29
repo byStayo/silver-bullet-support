@@ -342,6 +342,35 @@ def library_readback():
     ticket = subprocess.check_output([sys.executable,"-B","-m","desktop.entry",str(urllib.parse.urlsplit(base).port)],cwd=studio,env=child,timeout=45)
     subprocess.run([sys.executable,"-B","-u",str(script),base],input=ticket,env=env,cwd=work,timeout=195,check=True)
 
+
+@contextlib.contextmanager
+def isolated_home(*args,**kwargs):
+    # The isolated WebKit profile can finish its last preferences write after exit.
+    import errno
+    owner=tempfile.TemporaryDirectory(*args,**kwargs)
+    root=Path(owner.name).resolve()
+    assert root == Path(owner.name).resolve() and root != Path.home().resolve()
+    try:
+        yield owner.name
+    finally:
+        pidfile=root/"App data"/"running.json"
+        if pidfile.is_file() and json.loads(pidfile.read_bytes()):
+            raise RuntimeError("A worker was still listed after quit.")
+        until_closed=time.monotonic()+12
+        while True:
+            try:
+                owner.cleanup()
+                if root.exists():
+                    # TemporaryDirectory detaches its finalizer on the first attempt.
+                    import shutil
+                    shutil.rmtree(root)
+                assert not root.exists()
+                print("Disposable profile fully removed after exit.",flush=True)
+                break
+            except OSError as error:
+                if error.errno not in (errno.ENOTEMPTY,errno.EBUSY,errno.EACCES) or time.monotonic()>=until_closed:raise
+                time.sleep(.25)
+
 mode=sys.argv[1]
 assert mode in ("upgrade","clean")
 if mode=="upgrade":
@@ -349,7 +378,7 @@ if mode=="upgrade":
     assert (saved/"previous-source.sha256").is_file()
     profile=contextlib.nullcontext(saved)
 else:
-    profile=tempfile.TemporaryDirectory(prefix="Mac Clean Carousel ")
+    profile=isolated_home(prefix="Mac Clean Carousel ")
 with profile as tmp:
     work=Path(tmp)
     data=work/"App data"

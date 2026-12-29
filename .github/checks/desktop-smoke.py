@@ -258,7 +258,7 @@ def check_editor():
         raw = script.read_bytes()
         valid = {"a68de781525414f05115d4a932d0387001d5a772a2d24159dd8e2fa128a76173"}
         if win:
-            valid.add("1905fcb696e5cc8e4196077b777c1ae83943245db96d62a186a9529db2f00062")
+            valid.add("4b0bd957a0fbe58016d79c93597250e412fae625a09469d5e9c750374e26d710")
         assert hashlib.sha256(raw).hexdigest() in valid, "Unexpected playback script"
         command = [sys.executable,"-B","-u",str(script),base,str(ffmpeg)]
         if mode == "clean":
@@ -429,7 +429,7 @@ def library_readback():
 
 
     script = Path(__file__).with_name("desktop-library.py")
-    assert hashlib.sha256(script.read_bytes()).hexdigest() == "73a775e12844d917717c5fe2c557f44ee6c06858f59a39fd267fff13fdab6171"
+    assert hashlib.sha256(script.read_bytes()).hexdigest() in ({"73a775e12844d917717c5fe2c557f44ee6c06858f59a39fd267fff13fdab6171"} | ({"fb1a70c71020fa8548fd22aa8b795f39d0c19d9ba66ccf51c741d2c772dc7077"} if win else set()))
     child = {**env, "SILVER_BULLET_APP":"1","SILVER_BULLET_BUNDLE":str(bundle)}
     ticket = subprocess.check_output([sys.executable,"-B","-m","desktop.entry",str(urllib.parse.urlsplit(base).port)],cwd=studio,env=child,timeout=45)
     subprocess.run([sys.executable,"-B","-u",str(script),base],input=ticket,env=env,cwd=work,timeout=195,check=True)
@@ -459,10 +459,39 @@ def check_appearance():
     print("Verified installed icon and live Studio logo and theme", flush=True)
 
 
+
+@contextlib.contextmanager
+def isolated_home(*args,**kwargs):
+    # The isolated WebKit profile can finish its last preferences write after exit.
+    import errno
+    owner=tempfile.TemporaryDirectory(*args,**kwargs)
+    root=Path(owner.name).resolve()
+    assert root == Path(owner.name).resolve() and root != Path.home().resolve()
+    try:
+        yield owner.name
+    finally:
+        pidfile=root/"App data"/"running.json"
+        if pidfile.is_file() and json.loads(pidfile.read_bytes()):
+            raise RuntimeError("A worker was still listed after quit.")
+        until_closed=time.monotonic()+12
+        while True:
+            try:
+                owner.cleanup()
+                if root.exists():
+                    # TemporaryDirectory detaches its finalizer on the first attempt.
+                    import shutil
+                    shutil.rmtree(root)
+                assert not root.exists()
+                print("Disposable profile fully removed after exit.",flush=True)
+                break
+            except OSError as error:
+                if error.errno not in (errno.ENOTEMPTY,errno.EBUSY,errno.EACCES) or time.monotonic()>=until_closed:raise
+                time.sleep(.25)
+
 mode = sys.argv[3] if len(sys.argv) == 4 else "clean"
 assert mode in {"clean", "seed", "upgrade"}
 if mode == "clean":
-    profile = tempfile.TemporaryDirectory(prefix="Silver Bullet QA ")
+    profile = isolated_home(prefix="Silver Bullet QA ")
 else:
     # Only the disposable public runner owns this generated customer library.
     assert os.environ.get("GITHUB_ACTIONS") == "true"

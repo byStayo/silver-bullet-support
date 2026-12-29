@@ -27,7 +27,7 @@ def draft_file(asset,out):
     assert out.stat().st_size==asset["size"] and "sha256:"+digest(out)==asset["digest"]
 win="Silver-Bullet-Setup-1.2.3-Windows-x64.exe"
 mac="Silver-Bullet-1.2.3-macOS-arm64.dmg"
-assert kind=="library" and os.environ["GITHUB_REF_NAME"].startswith("library-runtime-123-")
+assert kind=="library" and os.environ["GITHUB_REF_NAME"].startswith("library-exit-123-")
 release=json.loads(api("/releases/501870537"))
 assert release["draft"] and release["tag_name"]=="installer-kit-123-fdee5ebf"
 asset,=release["assets"]
