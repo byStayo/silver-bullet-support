@@ -256,7 +256,7 @@ def check_editor():
     if mode in ("clean","upgrade"):
         script = Path(__file__).with_name("desktop-editor.py")
         raw = script.read_bytes()
-        valid = {"644c8f9a1b000a7decb95d79bc60d7d309366c00de1624e286c87f4b7a0f76c3"}
+        valid = {"a68de781525414f05115d4a932d0387001d5a772a2d24159dd8e2fa128a76173"}
         if win:
             valid.add("1905fcb696e5cc8e4196077b777c1ae83943245db96d62a186a9529db2f00062")
         assert hashlib.sha256(raw).hexdigest() in valid, "Unexpected playback script"
