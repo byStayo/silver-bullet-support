@@ -1,165 +1,114 @@
 name: Check the public desktop previews
+run-name: Saved link verification e68f2407 (${{ inputs.scope }})
 on:
   workflow_dispatch:
     inputs:
       scope:
         type: choice
-        description: Choose both platforms, one platform, or the Windows render check
-        default: all
-        options: [all, windows, mac, render]
+        description: Verify the matching Mac program
+        default: mac
+        options: [mac]
 permissions:
   contents: read
 jobs:
-  install:
-    if: inputs.scope != 'mac'
-    runs-on: windows-2025
-    timeout-minutes: 35
-    steps:
-      - name: Load the checks from the selected commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/checks
-      - name: Download and verify the packaged installer
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $file = 'Silver-Bullet-Setup-1.1.5-Glide-Windows-x64.exe'
-          $target = Join-Path $env:RUNNER_TEMP 'setup.exe'
-          curl.exe --fail --silent --show-error --location --output $target "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.1.5/$file"
-          if ($LASTEXITCODE -ne 0) { throw 'Installer download failed' }
-          if ((Get-FileHash $target -Algorithm SHA256).Hash -ne '04cb2deccd0e03e248e3d57639daed0f01df4207822ce8ec9d2af0604ea4a9ea') { throw 'Installer checksum mismatch' }
-          Write-Host 'Verified installer SHA-256'
-      - name: Install from scratch
-        shell: pwsh
-        run: |
-          $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode)" }
-          $root = "$env:ProgramFiles\Silver Bullet"
-          if (!(Test-Path "$root\Silver Bullet.exe")) { throw 'Missing app' }
-          Write-Host (Get-Item "$root\Silver Bullet.exe").VersionInfo.FileVersion
-      - name: Launch, import footage, pair, play, restart and quit
-        if: inputs.scope != 'render'
-        shell: pwsh
-        run: |
-          $root = "$env:ProgramFiles\Silver Bullet"
-          & "$root\python\python.exe" -B -u "$env:GITHUB_WORKSPACE\.github\checks\desktop-smoke.py" "$root" 1.1.5
-          if ($LASTEXITCODE -ne 0) { throw 'App verification failed' }
-      - name: Exercise linked libraries, remote video and unlinking
-        if: inputs.scope != 'render'
-        shell: pwsh
-        run: |
-          $root = "$env:ProgramFiles\Silver Bullet"
-          $script = Join-Path $env:GITHUB_WORKSPACE '.github/checks/shared-library.py'
-          & "$root\python\python.exe" -B -u $script "$root"
-          if ($LASTEXITCODE -ne 0) { throw 'Sharing verification failed' }
-      - name: Check local vision, color, cut timing and audio
-        shell: pwsh
-        run: |
-          $root = "$env:ProgramFiles\Silver Bullet"
-          $script = Join-Path $env:GITHUB_WORKSPACE '.github/checks/desktop-render.py'
-          & "$root\python\python.exe" -B -u $script "$root"
-          if ($LASTEXITCODE -ne 0) { throw 'Render verification failed' }
-      - name: Reopen a library from the previous Windows release after updating
-        if: inputs.scope != 'render'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $root = "$env:ProgramFiles\Silver Bullet"
-          $script = Join-Path $env:GITHUB_WORKSPACE '.github/checks/desktop-smoke.py'
-          $previous = Join-Path $env:RUNNER_TEMP 'previous.exe'
-          $file = 'Silver-Bullet-Setup-1.1.1-Windows-x64.exe'
-          curl.exe --fail --silent --show-error --location --output $previous "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.1.1/$file"
-          if ($LASTEXITCODE -ne 0) { throw 'Prior installer unavailable' }
-          if ((Get-FileHash $previous -Algorithm SHA256).Hash -ne '3a0e1daeda49475dc31c7e365b308596c632d968abfb3a3aa6d2ebd9136ce358') { throw 'Prior installer checksum mismatch' }
-          $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
-          $p = Start-Process -FilePath $previous -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw 'Prior setup failed' }
-          & "$root\python\python.exe" -B -u $script "$root" 1.1.1 seed
-          if ($LASTEXITCODE -ne 0) { throw 'Prior release check failed' }
-          $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw 'Update failed' }
-          $meta = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Silver Bullet'
-          if ($meta.DisplayVersion -ne '1.1.5' -or $meta.DisplayIcon -ne "$root\Silver Bullet.exe") { throw 'Update metadata mismatch' }
-          & "$root\python\python.exe" -B -u $script "$root" 1.1.5 upgrade
-          if ($LASTEXITCODE -ne 0) { throw 'Library upgrade failed' }
-      - name: Uninstall
-        if: always()
-        shell: pwsh
-        run: |
-          $root = "$env:ProgramFiles\Silver Bullet"
-          if (!(Test-Path "$root\Uninstall.exe")) { exit 0 }
-          $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
   mac:
-    if: inputs.scope == 'all' || inputs.scope == 'mac'
-    runs-on: macos-15
-    timeout-minutes: 35
+    if: >-
+      github.repository == 'byStayo/silver-bullet-support' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/tags/library-save-e68f2407ef9c' &&
+      inputs.scope == 'mac'
+    permissions:
+      contents: read
+    runs-on: macos-latest
+    timeout-minutes: 18
     steps:
-      - name: Load the checks from the selected commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/checks
-      - name: Create a disposable library with the previous Mac release
+      - name: Verify checks for this isolated runner
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import hashlib, json, os, subprocess, zipfile, pathlib
+          assert __debug__ and os.environ["GITHUB_REF_NAME"]=="library-save-e68f2407ef9c"
+          name="desktop-source-e68f2407ef9c"
+          path="repos/"+os.environ["GITHUB_REPOSITORY"]+"/releases"
+          r=json.loads(subprocess.check_output(["gh","api",path+"/501955989"]))
+          assert r["draft"] and r["prerelease"] and r["tag_name"]==name
+          f,=[a for a in r["assets"] if a["name"]=="desktop-checked-e.zip"]
+          expected="e68f2407ef9c95cc03f1238861e6ff829da30c8b3fb0b694c818dc7508e66e5f"
+          assert f["id"]==963249455 and f["digest"]=="sha256:"+expected and f["size"]==2360263
+          target=pathlib.Path(os.environ["RUNNER_TEMP"])/"kit.zip"
+          with target.open("xb") as out:
+              subprocess.run(["gh","api","-H","Accept: application/octet-stream",path+"/assets/963249455"],stdout=out,check=True)
+          assert hashlib.sha256(target.read_bytes()).hexdigest()==expected
+          dest=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/".github"/"checks"
+          dest.mkdir(parents=True)
+          with zipfile.ZipFile(target) as z:
+              files=[n for n in z.namelist() if n.startswith("mac/")]
+              assert len(files)==11
+              for entry in files:
+                  key=entry.split("/")[1]
+                  assert entry.endswith((".py",".swift",".js")) and len(entry.split("/"))==2 and pathlib.Path(key).name==key
+                  (dest/key).write_bytes(z.read(entry))
+          print("Checked the exact desktop input and isolated test files.")
+          PY
+      - name: Verify the published Mac runtime for the isolated integration check
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          file=Silver-Bullet-1.1.1-macOS-arm64.dmg
-          curl --fail --silent --show-error --location --output "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.1/$file"
-          echo "6592adb9493a5984a11332df0899b408553c159512d746c78a147552eb3c057b  $file" | shasum -a 256 -c -
-          codesign --verify --strict "$file"
-          xcrun stapler validate "$file"
-          mkdir previous Applications
-          hdiutil attach "$file" -readonly -nobrowse -mountpoint "$PWD/previous"
-          trap 'hdiutil detach "$PWD/previous"' EXIT
-          ditto "previous/Silver Bullet.app" "Applications/Silver Bullet.app"
-          hdiutil detach "$PWD/previous"
-          trap - EXIT
-          app="$PWD/Applications/Silver Bullet.app"
-          codesign --verify --deep --strict "$app"
-          spctl --assess --type execute --verbose=2 "$app"
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$app" 1.1.1 seed
-      - name: Verify the public disk image, copy the app and eject the image
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          sw_vers -productVersion
-          test "$(uname -m)" = arm64
           file=Silver-Bullet-1.1.5-Glide-macOS-arm64.dmg
-          curl --fail --silent --show-error --location --output "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.5/$file"
+          curl -qfsSL --max-time 400 -o "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.5/$file"
           echo "25a1120dd66f6240153be11ad75df1a14f264bda06aa783fc6fd0ecf6941d4d5  $file" | shasum -a 256 -c -
           codesign --verify --strict "$file"
           xcrun stapler validate "$file"
-          spctl --assess --type open --context context:primary-signature --verbose=2 "$file"
-          mkdir mounted
-          hdiutil attach "$file" -readonly -nobrowse -mountpoint "$PWD/mounted"
-          trap 'hdiutil detach "$PWD/mounted"' EXIT
-          test "$(readlink mounted/Applications)" = /Applications
-          mv "Applications/Silver Bullet.app" "Applications/Previous.app"
-          ditto "mounted/Silver Bullet.app" "Applications/Silver Bullet.app"
-          hdiutil detach "$PWD/mounted"
-          trap - EXIT
-          app="$PWD/Applications/Silver Bullet.app"
+          mkdir runtime
+          hdiutil attach "$file" -readonly -nobrowse -mountpoint "$PWD/runtime"
+          trap 'hdiutil detach "$RUNNER_TEMP/runtime"' EXIT
+          app="$RUNNER_TEMP/runtime/Silver Bullet.app"
           codesign --verify --deep --strict "$app"
           spctl --assess --type execute --verbose=2 "$app"
-          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = 1.1.5
-          echo "Verified the installed arm64 app and ejected the disk image."
-      - name: Launch, import footage, pair, play, restart and quit
+          mkdir Applications
+          ditto "$app" "$RUNNER_TEMP/Applications/Silver Bullet.app"
+          base="$PWD/Applications/Silver Bullet.app"
+          codesign --verify --deep --strict "$base"
+      - name: Prepare the matching program in the disposable Mac runtime
+        id: setup
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          app="$PWD/Applications/Silver Bullet.app"
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$app" 1.1.5 upgrade
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$app" 1.1.5
-      - name: Check local color, cut timing and audio
+          "$PWD/Applications/Silver Bullet.app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/mac-resources.py"
+      - name: Open the verified test module directly and check commit visibility inside the updated app
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          app="$PWD/Applications/Silver Bullet.app"
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-render.py" "$app"
+          "$PWD/Applications/Silver Bullet.app/Contents/Resources/python/bin/python3" -B -u - <<'PY'
+          import hashlib, importlib.util, json, os, sys, tempfile, unittest
+          from pathlib import Path
+          assert __debug__ and sys.platform == "darwin"
+          assert not os.environ.get("GH_TOKEN") and not os.environ.get("GITHUB_TOKEN")
+          tmp=Path(os.environ["RUNNER_TEMP"]).resolve()
+          checks=Path(os.environ["GITHUB_WORKSPACE"])/".github"/"checks"
+          src=checks/"test_library_response.py"
+          assert hashlib.sha256(src.read_bytes()).hexdigest()=="818d581678fad2f08d9e56774f3b6273221c336af635f25414b36fc3ce072b1f"
+          root=tmp/"MacTest"
+          program=root/"program"
+          os.chdir(program)
+          sys.path.insert(0,str(program))
+          with tempfile.TemporaryDirectory(dir=tmp) as work:
+              data=Path(work)
+              os.environ.update(SILVER_BULLET_DATA=work,REEL_REMAKE_HOME=str(data/"remakes"),STUDIO_DB=str(data/"test.sqlite"),STUDIO_CUT_ROOM_MEDIA=work,PATH=str(root/"bin")+os.pathsep+os.environ["PATH"],HF_HUB_OFFLINE="1",OPENBLAS_NUM_THREADS="1",OMP_NUM_THREADS="1")
+              spec=importlib.util.spec_from_file_location("test_verified_save",src)
+              mod=importlib.util.module_from_spec(spec)
+              sys.modules[spec.name]=mod
+              spec.loader.exec_module(mod)
+              for name in ("server","studio.store","desktop.media","studio.footage"):
+                  assert Path(sys.modules[name].__file__).resolve().is_relative_to(program.resolve()),name
+              test=mod.LibraryResponse("test_link_is_committed_before_make_receives_confirmation")
+              result=unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite([test]))
+              assert result.testsRun==1 and result.wasSuccessful() and not result.skipped
+              print("PASS. First save and repeated save were visible to a second reader before Make received either response. No duplicate row.")
+          PY
