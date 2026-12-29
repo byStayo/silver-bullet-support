@@ -216,8 +216,67 @@ def safe_diagnostics():
         print("Workers", {k: v.get("running") for k, v in read("jobs.json").items()})
 
 
+def check_editor():
+    if version != "1.2.1":
+        return
+    assert len(manifest["files"]) == 620
+    common = {k:v for k,v in manifest["files"].items() if not k.startswith("tools/inspo-runtime/")}
+    assert len(common) == 618
+    shared = hashlib.sha256(json.dumps(dict(files=common, version=version), sort_keys=True).encode()).hexdigest()
+    assert shared == "4721362a6dac14f6208ab9a315fc9bb15b09c11864bf8e088f60a8681d91f1d5"
+    page = c.get(base + "/make", timeout=15)
+    assert page.status_code == 200 and page.text.count('href="/static/subject-editor.html"') == 1
+    assert 'id="match-open"' in page.text and '/static/match-review.js' in page.text
+    entry = base + "/api/desktop/match"
+    anon = requests.Session()
+    anon.trust_env = False
+    assert anon.get(entry, timeout=15).status_code in (401,403)
+    assert c.get(entry, timeout=20).json()["projects"] == []
+    new = c.post(entry, json={"action": "new", "title": "Local video check"}, timeout=20)
+    assert new.status_code == 201
+    key = new.json()["project"]
+    loaded = c.get(entry, params={"project":key}, timeout=20).json()
+    assert loaded["project"] == key and not loaded["history"]
+    assert anon.get(entry, params={"project":key}, timeout=15).status_code in (401,403)
+    print("Make opened and reopened a local Match project, denied an unpaired session.", flush=True)
+    for name in ("subject-editor.html", "subject-editor.html?browser", "subject-editor.js",
+                 "match.js", "match-review.js", "match-review.css", "match-02.js",
+                 "match-09.js", "match-06.js", "match-06-capture.js", "match-13.js"):
+        response = c.get(base+"/static/"+name,timeout=15)
+        path = "web/" + name.split("?")[0]
+        assert response.status_code == 200 and hashlib.sha256(response.content).hexdigest() == common[path]
+        assert "script-src 'self'" in response.headers["Content-Security-Policy"]
+    print("Verified Make, Subject, Sound, timeline, pickup and blind review from the installed server.", flush=True)
+    if not win:
+        import plistlib
+        info = plistlib.loads((install / "Contents/Info.plist").read_bytes())
+        assert info["NSMicrophoneUsageDescription"] == "Silver Bullet records narration when you choose Start recording in Sound."
+        flags = plistlib.loads(subprocess.check_output(["codesign", "-d", "--entitlements", "-", str(install)],stderr=subprocess.DEVNULL))
+        assert flags["com.apple.security.device.audio-input"]
+    if mode in ("clean","upgrade"):
+        script = Path(__file__).with_name("desktop-editor.py")
+        raw = script.read_bytes()
+        valid = {"82b73af20d7e141b6206cdc6b563c52dde92ee0ad3d531602f9c4528c2c65266"}
+        if win:
+            valid.add("d11ee0fe5d4402f4a996301ee7af35cae1380040e9d03b8de825f826f510da8f")
+        assert hashlib.sha256(raw).hexdigest() in valid, "Unexpected playback script"
+        command = [sys.executable,"-B","-u",str(script),base,str(ffmpeg)]
+        if mode == "clean":
+            subprocess.run(command,env=env,cwd=work,timeout=240,check=True)
+        # Start a fresh, ordinary app window against this disposable test profile.
+        port = urllib.parse.urlsplit(base).port
+        entry = subprocess.check_output(
+            [sys.executable, "-B", "-m", "desktop.entry", str(port)],
+            cwd=studio, env={**env, "SILVER_BULLET_APP":"1","SILVER_BULLET_BUNDLE":str(bundle)},
+            timeout=45)
+        subprocess.run(command+["review"],input=entry,env=env,cwd=work,timeout=200,check=True)
+    else:
+        print("The updated installation serves the same full-video editor.", flush=True)
+
+
+
 def check_appearance():
-    if version != "1.1.5":
+    if version != "1.2.1":
         return
     assert json.loads((studio / "app-files.json").read_bytes()) == manifest
     expected = {
@@ -250,10 +309,10 @@ else:
     assert os.environ.get("GITHUB_ACTIONS") == "true"
     saved = Path(os.environ["RUNNER_TEMP"]) / "Silver Bullet Upgrade QA"
     if mode == "seed":
-        assert version == "1.1.1"
+        assert version in ("1.1.5","1.2.0")
         saved.mkdir()
     else:
-        assert version == "1.1.5" and saved.is_dir()
+        assert version == "1.2.1" and saved.is_dir()
     profile = contextlib.nullcontext(saved)
 
 with profile as tmp:
@@ -307,8 +366,8 @@ with profile as tmp:
         )
     else:
         before = json.loads((studio / "app-files.json").read_bytes())
-        assert before["version"] == "1.1.1"
-        assert before["files"]["web/mark.svg"] != manifest["files"]["web/mark.svg"]
+        assert before["version"] in ("1.1.5","1.2.0")
+        assert before["files"]["web/mark.svg"] == manifest["files"]["web/mark.svg"]
         assert sha_file.read_text() == hashlib.sha256(movie.read_bytes()).hexdigest()
     contents = movie.read_bytes()
     proc = start()
@@ -316,6 +375,7 @@ with profile as tmp:
         base, c, act, info = session()
         setup = info()
         check_appearance()
+        check_editor()
         if mode == "upgrade":
             assert setup["version"] == version and setup["named"]
             assert setup["name"] == "Example" and len(setup["footage"]["folders"]) == 1
