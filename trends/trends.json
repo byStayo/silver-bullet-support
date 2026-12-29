@@ -1,7 +1,21 @@
 {
  "version": 1,
- "updated": "2026-12-25T21:12:23Z",
+ "updated": "2026-12-29T02:22:02Z",
  "items": [
+  {
+   "id": "year-recap",
+   "title": "2026 recap",
+   "movie": "year-recap-15e7667dc8.mp4",
+   "poster": "year-recap-15e7667dc8.jpg",
+   "sha256": "15e7667dc8f4277917493b61ea6466d6c3e1f51f1f32eea4e1f5ad415c0be4c0",
+   "bytes": 4722050,
+   "seconds": 21.933,
+   "shots": 16,
+   "from": "2026-12-28T00:00:00Z",
+   "until": "2027-01-05T00:00:00Z",
+   "footageFrom": "2026-01-01T00:00:00Z",
+   "auto": true
+  },
   {
    "id": "road-trip",
    "title": "From the car",
