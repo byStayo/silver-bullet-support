@@ -27,7 +27,7 @@ def draft_file(asset,out):
     assert out.stat().st_size==asset["size"] and "sha256:"+digest(out)==asset["digest"]
 win="Silver-Bullet-Setup-1.2.3-Windows-x64.exe"
 mac="Silver-Bullet-1.2.3-macOS-arm64.dmg"
-assert os.environ["GITHUB_REF_NAME"].startswith("library-bound-123-")
+assert os.environ["GITHUB_REF_NAME"].startswith("library-stream-123-")
 release=json.loads(api("/releases/501872035"))
 assert release["draft"] and release["tag_name"]=="v1.2.3" and release["target_commitish"]=="885b2975cb5b0c851099054bf7bbc7382954a1ba"
 a,=[a for a in release["assets"] if a["name"]=="Silver-Bullet-Setup-1.2.3-Windows-x64.exe"]
@@ -35,8 +35,8 @@ assert a["id"]==962847001 and a["size"]==1471554132 and a["state"]=="uploaded" a
 draft_file(a,temp/'setup.exe')
 print("Read back the verified desktop installer.")
 
-kit=json.loads(api('/releases/501904085'))
-assert kit["draft"] and kit["tag_name"]=="installer-kit-123-1c7eb27e"
+kit=json.loads(api('/releases/501915002'))
+assert kit["draft"] and kit["tag_name"]=="installer-kit-123-218698bf"
 a,=kit["assets"]
-assert a["state"]=="uploaded" and a["name"]=="desktop-build.zip" and a["id"]==962986734 and a["digest"]=="sha256:1c7eb27eca30751221f4be33e77cbb05060d4d15afe48398593719e9e53cba48"
+assert a["state"]=="uploaded" and a["name"]=="desktop-build.zip" and a["id"]==963042721 and a["digest"]=="sha256:218698bfbf54a3ad45d68219ae52723c71869e8e89c33d59e66a8f1c93540a55"
 draft_file(a,temp/"update.zip")
