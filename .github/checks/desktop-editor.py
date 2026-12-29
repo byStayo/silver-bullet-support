@@ -50,7 +50,12 @@ CAROUSEL = r"""
     phase='save';
     button('Save slides').click();
     await wait(()=>summary().includes('3 slides saved') || card().querySelector('.carousel [role="alert"]:not([hidden])'),70);
-    if (!summary().includes('3 slides saved')) throw Error();
+    if (!summary().includes('3 slides saved')) {
+      const msg=card().querySelector('.carousel [role="alert"]').textContent;
+      const terms=['Make room','shot times','newer version','saved. Try','match the finished','didn’t line','was moved','didn’t keep','didn’t answer','choose the slides','Couldn’t save','Couldn’t verify','already being'];
+      phase='save-'+terms.findIndex(t=>msg.includes(t));
+      throw Error();
+    }
     phase='return';
     button('Done').click();
     await wait(()=>!card().querySelector('.carousel') && video.controls && video.loop && !video.seeking && Math.abs(video.currentTime-1.25)<.05);
@@ -282,7 +287,7 @@ def check(base, clip, review=False):
     webview.start(finish, private_mode=True)
     if sys.argv[3:]==["carousel"]:
         if len(result)!=1 or not isinstance(result[0],dict):
-            allowed = ("card","open","preview","choices","save","return")
+            allowed = ("card","open","preview","choices","save","return")+tuple("save-"+str(i) for i in range(-1,14))
             raise RuntimeError("Carousel failed at "+(result[0] if result and result[0] in allowed else "bridge"))
         assert result[0]["ok"] and 1.15 < result[0]["end"] <= 2.15
         print("Make carousel opened at the current shot, previewed it, saved photo-video-photo and restored 1.25 s.", flush=True)

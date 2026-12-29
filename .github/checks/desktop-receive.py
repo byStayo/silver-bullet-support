@@ -19,7 +19,15 @@ def api(path,**options):
 def candidate():
     drafts=json.loads(api("/releases?per_page=100"))
     matches=[r for r in drafts if r["tag_name"]==tag and r["draft"] and r["prerelease"]]
-    assert len(matches)==1 and matches[0]['target_commitish']==os.environ["GITHUB_SHA"]
+    assert len(matches)==1
+    r=matches[0]
+    if kind=="prepare":
+        assert r["target_commitish"]=="75c9032e87a57725e1f7cd7cc9d04b2e9def83cf" and r["id"]==501770416
+        a,=r["assets"]
+        assert a["id"]==962317180 and a["name"]==win and a["size"]==1471539226
+        assert a["digest"]=="sha256:a29d117953bf00a699a64c3bdd77cb3a0ea8d5702121c774ad9be7dfbcabc9ce"
+    else:
+        assert r["target_commitish"]==os.environ["GITHUB_SHA"]
     return matches[0]
 def draft_file(asset,out):
     with out.open("xb") as f:

@@ -134,8 +134,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or (Get-FileHash $prior -Algorithm SHA256).Hash -ne '2ed71f7d844a926f0c6f33b92355f8142e035429744a38b38b822161016da481') { throw '1.2.0 download mismatch' }
           $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
-          $qa = Join-Path $env:RUNNER_TEMP 'Silver Bullet Upgrade QA'
-          Rename-Item -LiteralPath $qa -NewName 'Silver Bullet Upgrade 115'
+          $env:SB_QA_SOURCE = '1.2.0'
           $p = Start-Process -FilePath $prior -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw '1.2.0 setup failed' }
           & "$root\python\python.exe" -B -u $script "$root" 1.2.0 seed
@@ -155,8 +154,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or (Get-FileHash $prior -Algorithm SHA256).Hash -ne '74a29aca1685fbfdaa769d4f31889c1e559bce98045bbb715d57502864340c43') { throw '1.2.1 download mismatch' }
           $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
-          $qa = Join-Path $env:RUNNER_TEMP 'Silver Bullet Upgrade QA'
-          Rename-Item -LiteralPath $qa -NewName 'Silver Bullet Upgrade 120'
+          $env:SB_QA_SOURCE = '1.2.1'
           $p = Start-Process -FilePath $prior -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw '1.2.1 setup failed' }
           & "$root\python\python.exe" -B -u $script "$root" 1.2.1 seed

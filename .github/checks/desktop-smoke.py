@@ -256,9 +256,9 @@ def check_editor():
     if mode in ("clean","upgrade"):
         script = Path(__file__).with_name("desktop-editor.py")
         raw = script.read_bytes()
-        valid = {"72e26838a4c5a0991e0ee91e9fb4444a6821eabdb8ffb278357485370053f366"}
+        valid = {"644c8f9a1b000a7decb95d79bc60d7d309366c00de1624e286c87f4b7a0f76c3"}
         if win:
-            valid.add("38fade1a984334220395f122777732590a01355ae3b5ddbd5fa56411d7cbf729")
+            valid.add("1905fcb696e5cc8e4196077b777c1ae83943245db96d62a186a9529db2f00062")
         assert hashlib.sha256(raw).hexdigest() in valid, "Unexpected playback script"
         command = [sys.executable,"-B","-u",str(script),base,str(ffmpeg)]
         if mode == "clean":
@@ -284,12 +284,28 @@ def check_carousel():
     parent = root / "films" / code
     parent.mkdir(parents=True)
     original = parent / (code + ".mp4")
-    subprocess.run([str(ffmpeg),"-nostdin","-v","error","-threads","1","-filter_threads","1",
+    build = [str(ffmpeg),"-nostdin","-v","error","-threads","1","-filter_threads","1",
         "-f","lavfi","-i","testsrc2=size=192x320:rate=30",
         "-f","lavfi","-i","sine=frequency=560:sample_rate=48000","-t","3","-c:a","aac",
         "-c:v","libx264","-threads","1","-g","48","-crf","14","-pix_fmt","yuv420p",
         "-color_range","tv","-color_primaries","bt709","-color_trc","bt709","-colorspace","bt709",
-        "-movflags","+faststart",str(original)],check=True,timeout=30)
+        "-movflags","+faststart"]
+    probe=ffmpeg.with_name("ffprobe.exe" if win else "ffprobe")
+    def inspect_file(path):
+        found=json.loads(subprocess.check_output([str(probe),"-v","error","-show_streams","-show_format","-of","json",str(path)],timeout=25))
+        video,= [a for a in found["streams"] if a["codec_type"]=="video"]
+        spec=[video.get(k) for k in ("avg_frame_rate","nb_frames","color_range","color_primaries","color_transfer","color_space")]
+        spec += [found["format"]["start_time"],len(found["streams"])]
+        print("Generated movie metadata",spec,flush=True)
+        return spec
+    first=work/"untagged-source.mp4"
+    subprocess.run(build+[str(first)],check=True,timeout=30)
+    baseline=inspect_file(first)
+    # Use the same frame attributes as the app's finished movie, including the encoder input.
+    subprocess.run(build+["-vf","setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709",str(original)],check=True,timeout=30)
+    result=inspect_file(original)
+    assert result[:6]==["30/1","90","tv","bt709","bt709","bt709"] and float(result[6])==0 and result[7]==2
+    assert baseline[:2]==result[:2] and baseline[6:]==result[6:]
     digest = hashlib.sha256(original.read_bytes()).hexdigest()
     shots = [dict(shot=i+1,frames=[i*30+1,(i+1)*30]) for i in range(3)]
     (parent/"manifest.json").write_text(json.dumps(dict(sha256=digest, fps="30",frames=90,shots=shots,status="for review")))
@@ -317,8 +333,40 @@ with store.transaction() as con:
     port = urllib.parse.urlsplit(base).port
     ticket = subprocess.check_output([sys.executable,"-B","-m","desktop.entry",str(port)],cwd=studio,env=child,timeout=45)
     script = Path(__file__).with_name("desktop-editor.py")
-    subprocess.run([sys.executable,"-B","-u",str(script),base,str(ffmpeg),"carousel"],
-                   input=ticket,env=env,cwd=work,timeout=210,check=True)
+    def isolate_save():
+        # Only disposable generated input, in the installed app's environment.
+        print("Drive room GiB", round(__import__('shutil').disk_usage(work).free/2**30,1), flush=True)
+        env2={**child, "PATH":str(bundle/"bin")+os.pathsep+child.get("PATH","")}
+        subprocess.run([sys.executable,"-B","-u","-c",r"""
+import sys,traceback
+from pathlib import Path
+from desktop import carousel
+from studio import render_space
+print("Guard level",render_space.memory_level(),flush=True)
+code='xSeries0001'
+try:
+    selected=carousel.choices(code,sys.argv[1])
+    movie,rate,ranges,key=carousel.selection(code,sys.argv[1])
+    native=carousel.media.read_picture(movie,decode_threads=1)
+    print("Installed source",native.rate,native.start,len(native.pts),ranges[-1][1],len(native.audio),[native.spec.get(k) for k in carousel.film_graphics.COLOR_FIELDS],flush=True)
+    dest=carousel.export(code,sys.argv[1],selected['selection'],['photo','video','photo'])
+    print("Separate diagnostic finished",len(list(dest.iterdir())),"files")
+except Exception as e:
+    seen=set()
+    while e and id(e) not in seen:
+        seen.add(id(e))
+        print('Diagnostic',type(e).__name__,getattr(e,'errno',None),getattr(e,'winerror',None),getattr(e,'returncode',None))
+        for f in traceback.extract_tb(e.__traceback__)[-7:]:
+            print('Step', Path(f.filename).name, f.name, f.lineno)
+        if isinstance(e,ValueError) and str(e) in (carousel.CLOCK,carousel.STALE): print('Clock or source',str(e))
+        e=e.__cause__ or e.__context__
+""",digest],cwd=studio,env=env2,timeout=140,check=True)
+    try:
+        subprocess.run([sys.executable,"-B","-u",str(script),base,str(ffmpeg),"carousel"],
+                       input=ticket,env=env,cwd=work,timeout=210,check=True)
+    except subprocess.CalledProcessError:
+        isolate_save()
+        raise
     folder, = [p for p in (root/"Carousels").iterdir() if p.is_dir()]
     slides = folder/"Slides"
     names = ["01.png","02.mp4","03.png"]
@@ -382,9 +430,12 @@ if mode == "clean":
 else:
     # Only the disposable public runner owns this generated customer library.
     assert os.environ.get("GITHUB_ACTIONS") == "true"
-    saved = Path(os.environ["RUNNER_TEMP"]) / "Silver Bullet Upgrade QA"
+    # Explorer can still be showing the exported files. Never move a prior profile.
+    previous = os.environ.pop("SB_QA_SOURCE","1.1.5")
+    assert previous in ("1.1.5","1.2.0","1.2.1")
+    saved = Path(os.environ["RUNNER_TEMP"]) / ("Silver Bullet Upgrade QA "+previous)
     if mode == "seed":
-        assert version in ("1.1.5","1.2.0","1.2.1")
+        assert version == previous
         saved.mkdir()
     else:
         assert version == "1.2.2" and saved.is_dir()
@@ -441,7 +492,7 @@ with profile as tmp:
         )
     else:
         before = json.loads((studio / "app-files.json").read_bytes())
-        assert before["version"] in ("1.1.5","1.2.0","1.2.1")
+        assert before["version"] == previous
         assert before["files"]["web/mark.svg"] == manifest["files"]["web/mark.svg"]
         assert sha_file.read_text() == hashlib.sha256(movie.read_bytes()).hexdigest()
     contents = movie.read_bytes()
