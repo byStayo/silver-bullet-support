@@ -118,7 +118,7 @@ def digest(path):
 manifest=json.loads((program/"app-files.json").read_bytes())
 common={k:v for k,v in manifest["files"].items() if not k.startswith("tools/inspo-runtime/")}
 assert len(common)==622 and len(manifest["files"])==624 and manifest["version"]=="1.2.3"
-assert hashlib.sha256(json.dumps(dict(files=common,version="1.2.3"),sort_keys=True).encode()).hexdigest()=="76e53ea3395df1e019fce92eca0377159fd485bb5b3ccbc63fa43e61243ee117"
+assert hashlib.sha256(json.dumps(dict(files=common,version="1.2.3"),sort_keys=True).encode()).hexdigest()=="34abf2da87d837a8361cb78417347cd7085343a36830d95695552df980599780"
 assert all(digest(program/n)==v for n,v in manifest["files"].items())
 print('Verified the 624 program files of 1.2.3, including the 622 common files.',flush=True)
 def wait(fn,t,what):
@@ -257,6 +257,7 @@ with isolated_home(prefix='Desktop Library QA ') as place:
         video=json.loads(subprocess.check_output([str(probe),"-v","error","-select_streams","v:0","-count_frames","-show_streams","-of","json",str(target)],timeout=30))["streams"][0]
         frames=int(video['nb_read_frames'])
         seconds=float(video['duration'])
+        print('Private cut SHA256',digest(target),flush=True)
         print("First group ms",result["found"],"time to open edit ms",result["elapsed"],"shots offered",result["count"],"control height",result["ctah"],"px",flush=True)
         print("Private result",frames,"decoded frames,",seconds,"s, bytes",len(movie),"two replays",json.dumps(result["plays"]),flush=True)
         assert len(result["plays"])==2 and all(abs(v["end"]-seconds)<.07 and v['width']==video['width'] and v['height']==video['height'] and v["last"]>seconds-.14 and v["first"]<.22 for v in result["plays"])

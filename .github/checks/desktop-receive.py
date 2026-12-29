@@ -27,11 +27,11 @@ def draft_file(asset,out):
     assert out.stat().st_size==asset["size"] and "sha256:"+digest(out)==asset["digest"]
 win="Silver-Bullet-Setup-1.2.3-Windows-x64.exe"
 mac="Silver-Bullet-1.2.3-macOS-arm64.dmg"
-assert kind=="library" and os.environ["GITHUB_REF_NAME"].startswith("library-view-d-123-")
-release=json.loads(api("/releases/501904085"))
-assert release["draft"] and release["tag_name"]=="installer-kit-123-1c7eb27e"
+assert kind=="library" and os.environ["GITHUB_REF_NAME"].startswith("library-view-e-123-")
+release=json.loads(api("/releases/501915002"))
+assert release["draft"] and release["tag_name"]=="installer-kit-123-218698bf"
 asset,=release["assets"]
-assert asset["id"]==962986734 and asset["name"]=="desktop-build.zip" and asset["size"]==2148706
-assert asset["digest"]=="sha256:1c7eb27eca30751221f4be33e77cbb05060d4d15afe48398593719e9e53cba48"
+assert asset["id"]==963042721 and asset["name"]=="desktop-build.zip" and asset["size"]==2154800
+assert asset["digest"]=="sha256:218698bfbf54a3ad45d68219ae52723c71869e8e89c33d59e66a8f1c93540a55"
 draft_file(asset,temp/"kit.zip")
 print("Validated the unpublished installer input.")

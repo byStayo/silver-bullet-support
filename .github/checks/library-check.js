@@ -69,6 +69,8 @@
       if(css.appearance!=='none'||rect.height<44||rect.left+parseFloat(css.paddingLeft)<=speaker.right||rect.right>innerWidth)throw Error('overflow');
       details.speakerGap=rect.left+parseFloat(css.paddingLeft)-speaker.right;
       details.listenWidth=rect.width;
+      // Let the native player's initial autoplay statistics settle after it ends.
+      await pause(1500);
       const plays=[];
       for(let n=1;n<=2;n++){
         const q=movie.getVideoPlaybackQuality(),samples=[];
