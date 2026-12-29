@@ -217,13 +217,13 @@ def safe_diagnostics():
 
 
 def check_editor():
-    if version != "1.2.2":
+    if version != "1.2.3":
         return
-    assert len(manifest["files"]) == 621
+    assert len(manifest["files"]) == 624
     common = {k:v for k,v in manifest["files"].items() if not k.startswith("tools/inspo-runtime/")}
-    assert len(common) == 619
+    assert len(common) == 622
     shared = hashlib.sha256(json.dumps(dict(files=common, version=version), sort_keys=True).encode()).hexdigest()
-    assert shared == "9529f397efc9ecc5a5a4e90afd881dc84cf559051146dfe631a895e99e1141be"
+    assert shared == "72d4113d25c6e3c8a5e0eebf44436755ee124c3c3a4b08b23c686a307588d92c"
     page = c.get(base + "/make", timeout=15)
     assert page.status_code == 200 and page.text.count('href="/static/subject-editor.html"') == 1
     assert 'id="match-open"' in page.text and '/static/match-review.js' in page.text
@@ -276,7 +276,7 @@ def check_editor():
 
 
 def check_carousel():
-    if version != "1.2.2":
+    if version != "1.2.3":
         return
     assert mode in ("clean", "upgrade") and data.parent == work
     code = "xSeries0001"
@@ -398,8 +398,37 @@ def check_saved_slides(result):
     print("After quit and reopen, three ordered slides and original preserved, no duplicate on save.",flush=True)
 
 
+
+def library_readback():
+    if version != "1.2.3": return
+    until(running,105,"all jobs on return")
+    assets = ("web/film-footage.js","web/film-studio.js","web/film-studio.css","web/cut-room.js")
+    entry = c.get(base+"/?brand=california",timeout=20)
+    assert entry.ok and "film-footage.js" in entry.text
+    for name in assets:
+        response = c.get(base+"/static/"+name[4:],timeout=20)
+        assert response.ok and hashlib.sha256(response.content).hexdigest()==manifest["files"][name]
+    route = base + "/api/cut-room"
+    common = dict(workflow="footage",brand="california",segments=1,subjects=1)
+    protected = requests.Session()
+    protected.trust_env = False
+    assert protected.get(route,params=dict(common,folders=1),timeout=12).status_code in (401,403)
+    def inventory():
+        folders = c.get(route,params=dict(common,folders=1),timeout=14).json().get("folders",[])
+        folder = next((f for f in folders if f.get("online") and f["label"]=="Camera A"),None)
+        if not folder: return
+        board = c.get(route,params=dict(common,folder=folder["id"]),timeout=15)
+        if not board.ok: return
+        v = board.json()
+        if v.get("rows") and v.get("folder")==folder["id"] and "subjects" in v:
+            return v
+    catalog = until(inventory,115,"registered camera available in Library")
+    assert all("path" not in row for row in catalog["rows"])
+    assert "Camera A" not in json.dumps([row.get("id") for row in catalog["rows"]])
+    print("Installed Library",mode,"shows the retained camera, serves the exact player and denies unpaired access.",flush=True)
+
 def check_appearance():
-    if version != "1.2.2":
+    if version != "1.2.3":
         return
     assert json.loads((studio / "app-files.json").read_bytes()) == manifest
     expected = {
@@ -432,13 +461,13 @@ else:
     assert os.environ.get("GITHUB_ACTIONS") == "true"
     # Explorer can still be showing the exported files. Never move a prior profile.
     previous = os.environ.pop("SB_QA_SOURCE","1.1.5")
-    assert previous in ("1.1.5","1.2.0","1.2.1")
+    assert previous in ("1.1.5","1.2.0","1.2.1","1.2.2")
     saved = Path(os.environ["RUNNER_TEMP"]) / ("Silver Bullet Upgrade QA "+previous)
     if mode == "seed":
         assert version == previous
         saved.mkdir()
     else:
-        assert version == "1.2.2" and saved.is_dir()
+        assert version == "1.2.3" and saved.is_dir()
     profile = contextlib.nullcontext(saved)
 
 with profile as tmp:
@@ -523,6 +552,7 @@ with profile as tmp:
             proc = start()
             base, c, act, info = session()
             check_saved_slides(slides_result)
+            library_readback()
             quit_app()
             assert movie.read_bytes() == contents
             print("Upgrade retained the profile, folder, both clips and seeking", flush=True)
@@ -591,6 +621,7 @@ with profile as tmp:
         )
         until(lambda: len(rows()) == 2, 90, "saved media")
         check_saved_slides(slides_result)
+        library_readback()
         quit_app()
         assert movie.read_bytes() == contents
         if mode == "seed":
