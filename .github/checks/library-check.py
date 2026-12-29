@@ -118,7 +118,7 @@ def digest(path):
 manifest=json.loads((program/"app-files.json").read_bytes())
 common={k:v for k,v in manifest["files"].items() if not k.startswith("tools/inspo-runtime/")}
 assert len(common)==622 and len(manifest["files"])==624 and manifest["version"]=="1.2.3"
-assert hashlib.sha256(json.dumps(dict(files=common,version="1.2.3"),sort_keys=True).encode()).hexdigest()=="b39f50eeff162ea92f7ebf157d421a747dbaf0941c3d0c724d827f21dc79ff59"
+assert hashlib.sha256(json.dumps(dict(files=common,version="1.2.3"),sort_keys=True).encode()).hexdigest()=="76e53ea3395df1e019fce92eca0377159fd485bb5b3ccbc63fa43e61243ee117"
 assert all(digest(program/n)==v for n,v in manifest["files"].items())
 print('Verified the 624 program files of 1.2.3, including the 622 common files.',flush=True)
 def wait(fn,t,what):
@@ -250,6 +250,8 @@ with isolated_home(prefix='Desktop Library QA ') as place:
         implementation=runpy.run_path(str(base_dir/"desktop-library.py"))
         result=implementation['open_window'](base,entry(port),tour,640)
         assert result["count"]==group["picks"] and result["tiles"]==len(group["clips"])
+        assert result["speakerGap"]>=4 and result["listenWidth"]>100
+        print("Listen control gap",result["speakerGap"],"width",result["listenWidth"],flush=True)
         movie=inspect_movie(result)
         target=work/"private-edit.mp4";target.write_bytes(movie)
         video=json.loads(subprocess.check_output([str(probe),"-v","error","-select_streams","v:0","-count_frames","-show_streams","-of","json",str(target)],timeout=30))["streams"][0]

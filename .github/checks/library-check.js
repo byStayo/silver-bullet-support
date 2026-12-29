@@ -64,7 +64,11 @@
       if(url.origin!==location.origin||!/^\/media\/cut-room\/[0-9a-f]{18}\/movie\.mp4$/.test(url.pathname))throw Error("render");
       if(!movie.paused)await until(()=>movie.ended,45);
       await until(()=>movie.readyState>=2,20);
-      await captureScreen('03-player');
+      const select=$('#tl-sound'),speaker=$('.tl-listen span').getBoundingClientRect();
+      const css=getComputedStyle(select),rect=select.getBoundingClientRect();
+      if(css.appearance!=='none'||rect.height<44||rect.left+parseFloat(css.paddingLeft)<=speaker.right||rect.right>innerWidth)throw Error('overflow');
+      details.speakerGap=rect.left+parseFloat(css.paddingLeft)-speaker.right;
+      details.listenWidth=rect.width;
       const plays=[];
       for(let n=1;n<=2;n++){
         const q=movie.getVideoPlaybackQuality(),samples=[];
@@ -82,6 +86,7 @@
         plays.push({seconds:movie.duration,end:movie.currentTime,width:movie.videoWidth,height:movie.videoHeight,frames:finished.totalVideoFrames-q.totalVideoFrames,
           dropped:finished.droppedVideoFrames-q.droppedVideoFrames,callbacks:samples.length,first:samples[0][0],last:samples.at(-1)[0]});
       }
+      await captureScreen('03-player');
       report({ok:true,job:ui.getItem("job"),id:url.pathname.split('/')[3],plays,...details});
       return;
     }

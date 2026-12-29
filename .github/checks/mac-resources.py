@@ -36,10 +36,10 @@ for key in prev["files"]:
     shutil.copy2(original/key,program/key)
 with zipfile.ZipFile(temp/"kit.zip") as build:
     delta=build.read("program.zip")
-assert hashlib.sha256(delta).hexdigest()=="5190b7ead5ec5bb029b38f280425f09b6e10d04873f5e18786ec47d61c108111"
+assert hashlib.sha256(delta).hexdigest()=="f315d1a8986af45f81d0f307ce2e7b420c71f3703abe76cc8d62a5b9a4b45429"
 files=dict(prev["files"])
 with zipfile.ZipFile(io.BytesIO(delta)) as update:
-    assert len(set(update.namelist()))==len(update.namelist())==93
+    assert len(set(update.namelist()))==len(update.namelist())==94
     for key in update.namelist():
         assert not key.startswith("tools/inspo-runtime/") and key not in ("desktop/home.py","app-files.json")
         dst=program/key
@@ -49,5 +49,5 @@ with zipfile.ZipFile(io.BytesIO(delta)) as update:
         files[key]=hashlib.sha256(data).hexdigest()
         dst.write_bytes(data)
 (program/"app-files.json").write_text(json.dumps(dict(prev,version="1.2.3",files=files)))
-checked(program,"1.2.3","b39f50eeff162ea92f7ebf157d421a747dbaf0941c3d0c724d827f21dc79ff59",622)
+checked(program,"1.2.3","76e53ea3395df1e019fce92eca0377159fd485bb5b3ccbc63fa43e61243ee117",622)
 print("Staged the verified 624-file desktop program on the unchanged, signed runtime.",flush=True)
