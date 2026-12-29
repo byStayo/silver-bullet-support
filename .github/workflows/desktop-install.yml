@@ -1,4 +1,4 @@
-name: Check the public desktop previews
+name: Verify Library through the installed desktop window
 on:
   workflow_dispatch:
     inputs:
@@ -14,7 +14,7 @@ jobs:
     if: >-
       github.repository == 'byStayo/silver-bullet-support' &&
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
-      startsWith(github.ref, 'refs/tags/library-runtime-123-') && inputs.scope == 'mac'
+      startsWith(github.ref, 'refs/tags/library-tour-123-') && inputs.scope == 'mac'
     permissions:
       contents: write
     runs-on: macos-latest
@@ -33,13 +33,13 @@ jobs:
           echo "f632102bda6f041c5c33b077196094930670fea190b414e066edd0fde0972655  mac-window.swift" | shasum -a 256 -c -
           echo "a68de781525414f05115d4a932d0387001d5a772a2d24159dd8e2fa128a76173  desktop-editor.py" | shasum -a 256 -c -
           xcrun swiftc -parse-as-library -swift-version 5 mac-window.swift -o mac-window
-          python3 -B -c 'import ast,pathlib; [ast.parse(pathlib.Path(p).read_text()) for p in ("desktop-editor.py","mac-resources.py","mac-library.py")]'
+          python3 -B -c 'import ast,pathlib; [ast.parse(pathlib.Path(p).read_text()) for p in ("desktop-editor.py","mac-resources.py","library-check.py")]'
       - name: Verify the unpublished program on the project runner
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B .github/checks/desktop-receive.py library
-      - name: Verify the published Mac disk image and seed a synthetic library with 1.1.5
+      - name: Verify the released runtime on Apple silicon
         shell: bash
         run: |
           set -euo pipefail
@@ -59,7 +59,6 @@ jobs:
           ditto "$app" "$RUNNER_TEMP/Applications/Silver Bullet.app"
           base="$PWD/Applications/Silver Bullet.app"
           codesign --verify --deep --strict "$base"
-          "$base/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$base" 1.1.5 seed
       - name: Exercise the separate release program on the Mac runtime, no distribution signing
         shell: bash
         run: |
@@ -68,7 +67,5 @@ jobs:
           app="$PWD/Applications/Silver Bullet.app"
           python="$app/Contents/Resources/python/bin/python3"
           "$python" -B -u "$GITHUB_WORKSPACE/.github/checks/mac-resources.py"
-          "$python" -B -u "$GITHUB_WORKSPACE/.github/checks/mac-library.py" upgrade
-          "$python" -B -u "$GITHUB_WORKSPACE/.github/checks/mac-library.py" clean
+          "$python" -B -u "$GITHUB_WORKSPACE/.github/checks/library-check.py" "$RUNNER_TEMP/MacTest" runtime
           codesign --verify --deep --strict "$app"
-          echo 'Original Mac application still passes the signature check.'
