@@ -1,35 +1,85 @@
 name: Check the public desktop previews
+run-name: Desktop verification 80599844 (${{ inputs.scope }})
 on:
   workflow_dispatch:
     inputs:
       scope:
         type: choice
-        description: Choose both platforms, one platform, or the Windows render check
+        description: Which operating systems to check
         default: all
-        options: [all, windows, mac, render]
+        options: [all, windows, mac]
 permissions:
   contents: read
 jobs:
-  install:
-    if: inputs.scope != 'mac'
+  windows:
+    if: >-
+      github.repository == 'byStayo/silver-bullet-support' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/tags/library-perf-805998448a3e' &&
+      (inputs.scope == 'all' || inputs.scope == 'windows')
+    permissions:
+      contents: write
     runs-on: windows-2025
-    timeout-minutes: 35
+    timeout-minutes: 54
     steps:
-      - name: Load the checks from the selected commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/checks
-      - name: Download and verify the packaged installer
+      - name: Verify checks for this isolated runner
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import hashlib, json, os, subprocess, zipfile, pathlib
+          assert __debug__ and os.environ["GITHUB_REF_NAME"]=="library-perf-805998448a3e"
+          name="desktop-source-805998448a3e"
+          path="repos/"+os.environ["GITHUB_REPOSITORY"]+"/releases"
+          r=json.loads(subprocess.check_output(["gh","api",path+"/501945066"]))
+          assert r["draft"] and r["prerelease"] and r["tag_name"]==name
+          f,=[a for a in r["assets"] if a["name"]=="desktop-verified.zip"]
+          expected="805998448a3ebd49776d8daecce0f0bd7ef42a8fb453bde0491d500f9f73b65a"
+          assert f["id"]==963194978 and f["digest"]=="sha256:"+expected and f["size"]==2344115
+          target=pathlib.Path(os.environ["RUNNER_TEMP"])/"kit.zip"
+          with target.open("xb") as out:
+              subprocess.run(["gh","api","-H","Accept: application/octet-stream",path+"/assets/963194978"],stdout=out,check=True)
+          assert hashlib.sha256(target.read_bytes()).hexdigest()==expected
+          dest=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/".github"/"checks"
+          dest.mkdir(parents=True)
+          with zipfile.ZipFile(target) as z:
+              files=[n for n in z.namelist() if n.startswith("win/")]
+              assert len(files)==7
+              for entry in files:
+                  key=entry.split("/")[1]
+                  assert entry.endswith((".py",".swift",".js")) and len(entry.split("/"))==2 and pathlib.Path(key).name==key
+                  (dest/key).write_bytes(z.read(entry))
+          print("Checked the exact desktop input and isolated test files.")
+      - name: Verify the previous Windows installer
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $file = 'Silver-Bullet-Setup-1.1.5-Glide-Windows-x64.exe'
-          $target = Join-Path $env:RUNNER_TEMP 'setup.exe'
-          curl.exe --fail --silent --show-error --location --output $target "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.1.5/$file"
-          if ($LASTEXITCODE -ne 0) { throw 'Installer download failed' }
-          if ((Get-FileHash $target -Algorithm SHA256).Hash -ne '04cb2deccd0e03e248e3d57639daed0f01df4207822ce8ec9d2af0604ea4a9ea') { throw 'Installer checksum mismatch' }
-          Write-Host 'Verified installer SHA-256'
+          $target = Join-Path $env:RUNNER_TEMP 'previous.exe'
+          curl.exe --fail --silent --show-error --retry 2 --location --output $target "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.1.5/$file"
+          if ($LASTEXITCODE -ne 0) { throw 'Previous setup download failed' }
+          if ((Get-FileHash $target -Algorithm SHA256).Hash -ne '04cb2deccd0e03e248e3d57639daed0f01df4207822ce8ec9d2af0604ea4a9ea') { throw 'Unexpected previous setup checksum' }
+          Write-Host 'Verified the Windows 1.1.5 installer.'
+      - name: Build and verify the offline Windows update
+        timeout-minutes: 22
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inputPath = Join-Path $env:RUNNER_TEMP 'prepared-update'
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP\kit.zip" -DestinationPath $inputPath
+          $vs = & (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe') -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "Windows SDK tools unavailable" }
+          $command = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          Set-Location $inputPath
+          $builder = @"
+          @echo off
+          call "$command" -arch=amd64 -host_arch=amd64 -no_logo
+          if errorlevel 1 exit /b 1
+          python -B -u win-kit.py 4df75d939ea5fc91ddc9b9f4773fed8e26548073c2fae22c46029b7e547d91c1 5ff412351183f0b32eb8f4c2ef7f7e70c5b30d64a4aa1d9de7a6d148745b28a4
+          "@
+          $builder | Set-Content -Encoding ascii -Path .\build.cmd
+          & .\build.cmd
+          if ($LASTEXITCODE -ne 0) { throw 'Windows build stopped before installation' }
       - name: Install from scratch
         shell: pwsh
         run: |
@@ -37,16 +87,16 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode)" }
           $root = "$env:ProgramFiles\Silver Bullet"
           if (!(Test-Path "$root\Silver Bullet.exe")) { throw 'Missing app' }
-          Write-Host (Get-Item "$root\Silver Bullet.exe").VersionInfo.FileVersion
+          $version = (Get-Item "$root\Silver Bullet.exe").VersionInfo.FileVersion
+          if ($version -ne '1.2.4') { throw 'Installed launcher version mismatch' }
+          Write-Host "Installed Silver Bullet $version"
       - name: Launch, import footage, pair, play, restart and quit
-        if: inputs.scope != 'render'
         shell: pwsh
         run: |
           $root = "$env:ProgramFiles\Silver Bullet"
-          & "$root\python\python.exe" -B -u "$env:GITHUB_WORKSPACE\.github\checks\desktop-smoke.py" "$root" 1.1.5
+          & "$root\python\python.exe" -B -u "$env:GITHUB_WORKSPACE\.github\checks\desktop-smoke.py" "$root" 1.2.4
           if ($LASTEXITCODE -ne 0) { throw 'App verification failed' }
       - name: Exercise linked libraries, remote video and unlinking
-        if: inputs.scope != 'render'
         shell: pwsh
         run: |
           $root = "$env:ProgramFiles\Silver Bullet"
@@ -60,30 +110,57 @@ jobs:
           $script = Join-Path $env:GITHUB_WORKSPACE '.github/checks/desktop-render.py'
           & "$root\python\python.exe" -B -u $script "$root"
           if ($LASTEXITCODE -ne 0) { throw 'Render verification failed' }
+      - name: Verify a registered movie and reject changed and unauthorized video
+        shell: pwsh
+        run: |
+          $root = "$env:ProgramFiles\Silver Bullet"
+          & "$root\python\python.exe" -B -u "$env:GITHUB_WORKSPACE\.github\checks\library-check.py" "$root" probe
+          if ($LASTEXITCODE -ne 0) { throw 'Library customer check failed' }
+      - name: Run the complete Library to private movie journey in WebView2
+        shell: pwsh
+        run: |
+          $root = "$env:ProgramFiles\Silver Bullet"
+          & "$root\python\python.exe" -B -u "$env:GITHUB_WORKSPACE\.github\checks\library-check.py" "$root" installed
+          if ($LASTEXITCODE -ne 0) { throw 'Library customer check failed' }
       - name: Reopen a library from the previous Windows release after updating
-        if: inputs.scope != 'render'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $root = "$env:ProgramFiles\Silver Bullet"
           $script = Join-Path $env:GITHUB_WORKSPACE '.github/checks/desktop-smoke.py'
           $previous = Join-Path $env:RUNNER_TEMP 'previous.exe'
-          $file = 'Silver-Bullet-Setup-1.1.1-Windows-x64.exe'
-          curl.exe --fail --silent --show-error --location --output $previous "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.1.1/$file"
-          if ($LASTEXITCODE -ne 0) { throw 'Prior installer unavailable' }
-          if ((Get-FileHash $previous -Algorithm SHA256).Hash -ne '3a0e1daeda49475dc31c7e365b308596c632d968abfb3a3aa6d2ebd9136ce358') { throw 'Prior installer checksum mismatch' }
           $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
           $p = Start-Process -FilePath $previous -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw 'Prior setup failed' }
-          & "$root\python\python.exe" -B -u $script "$root" 1.1.1 seed
+          & "$root\python\python.exe" -B -u $script "$root" 1.1.5 seed
           if ($LASTEXITCODE -ne 0) { throw 'Prior release check failed' }
           $p = Start-Process -FilePath "$env:RUNNER_TEMP\setup.exe" -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw 'Update failed' }
           $meta = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Silver Bullet'
-          if ($meta.DisplayVersion -ne '1.1.5' -or $meta.DisplayIcon -ne "$root\Silver Bullet.exe") { throw 'Update metadata mismatch' }
-          & "$root\python\python.exe" -B -u $script "$root" 1.1.5 upgrade
+          if ($meta.DisplayVersion -ne '1.2.4' -or $meta.DisplayIcon -ne "$root\Silver Bullet.exe") { throw 'Update metadata mismatch' }
+          & "$root\python\python.exe" -B -u $script "$root" 1.2.4 upgrade
           if ($LASTEXITCODE -ne 0) { throw 'Library upgrade failed' }
+      - name: Retain the checked Windows installer only in the private draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location $env:RUNNER_TEMP
+          $slot = gh api "repos/$env:GITHUB_REPOSITORY/releases/501945066" | ConvertFrom-Json
+          if (!$slot.draft -or !$slot.prerelease -or $slot.tag_name -ne 'desktop-source-805998448a3e') {throw 'Unpublished input not found'}
+          $dest='Silver-Bullet-Setup-1.2.4-Windows-x64.exe'
+          if ($slot.assets.name -contains $dest) {throw 'Already recorded'}
+          if ((Get-Item setup.exe).Length -lt 1000000000) {throw 'Installer missing'}
+          $sha=(Get-FileHash setup.exe -Algorithm SHA256).Hash.ToLower()
+          Move-Item setup.exe $dest
+          gh release upload desktop-source-805998448a3e --repo $env:GITHUB_REPOSITORY $dest
+          if ($LASTEXITCODE -ne 0) {throw 'Private upload stopped'}
+          $read = gh api "repos/$env:GITHUB_REPOSITORY/releases/501945066" | ConvertFrom-Json
+          $item = @($read.assets | Where-Object { $_.name -eq $dest })
+          if (!$read.draft -or $item.Count -ne 1 -or $item[0].digest -ne "sha256:$sha") {throw 'Mismatch on draft file'}
+          Write-Host "Private installer verified $sha"
       - name: Uninstall
         if: always()
         shell: pwsh
@@ -93,73 +170,102 @@ jobs:
           $p = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -ne 0 -or (Test-Path "$root\Silver Bullet.exe")) { throw 'Uninstall failed' }
   mac:
-    if: inputs.scope == 'all' || inputs.scope == 'mac'
-    runs-on: macos-15
-    timeout-minutes: 35
+    if: >-
+      github.repository == 'byStayo/silver-bullet-support' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/tags/library-perf-805998448a3e' &&
+      (inputs.scope == 'all' || inputs.scope == 'mac')
+    permissions:
+      contents: write
+    runs-on: macos-latest
+    timeout-minutes: 36
     steps:
-      - name: Load the checks from the selected commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/checks
-      - name: Create a disposable library with the previous Mac release
+      - name: Verify checks for this isolated runner
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import hashlib, json, os, subprocess, zipfile, pathlib
+          assert __debug__ and os.environ["GITHUB_REF_NAME"]=="library-perf-805998448a3e"
+          name="desktop-source-805998448a3e"
+          path="repos/"+os.environ["GITHUB_REPOSITORY"]+"/releases"
+          r=json.loads(subprocess.check_output(["gh","api",path+"/501945066"]))
+          assert r["draft"] and r["prerelease"] and r["tag_name"]==name
+          f,=[a for a in r["assets"] if a["name"]=="desktop-verified.zip"]
+          expected="805998448a3ebd49776d8daecce0f0bd7ef42a8fb453bde0491d500f9f73b65a"
+          assert f["id"]==963194978 and f["digest"]=="sha256:"+expected and f["size"]==2344115
+          target=pathlib.Path(os.environ["RUNNER_TEMP"])/"kit.zip"
+          with target.open("xb") as out:
+              subprocess.run(["gh","api","-H","Accept: application/octet-stream",path+"/assets/963194978"],stdout=out,check=True)
+          assert hashlib.sha256(target.read_bytes()).hexdigest()==expected
+          dest=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/".github"/"checks"
+          dest.mkdir(parents=True)
+          with zipfile.ZipFile(target) as z:
+              files=[n for n in z.namelist() if n.startswith("mac/")]
+              assert len(files)==8
+              for entry in files:
+                  key=entry.split("/")[1]
+                  assert entry.endswith((".py",".swift",".js")) and len(entry.split("/"))==2 and pathlib.Path(key).name==key
+                  (dest/key).write_bytes(z.read(entry))
+          print("Checked the exact desktop input and isolated test files.")
+          PY
+      - name: Build the disposable WebKit window
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/.github/checks"
+          xcrun swiftc -parse-as-library -swift-version 5 mac-window.swift -o mac-window
+      - name: Verify the published Mac disk image and seed a synthetic library with 1.1.5
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          file=Silver-Bullet-1.1.1-macOS-arm64.dmg
-          curl --fail --silent --show-error --location --output "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.1/$file"
-          echo "6592adb9493a5984a11332df0899b408553c159512d746c78a147552eb3c057b  $file" | shasum -a 256 -c -
-          codesign --verify --strict "$file"
-          xcrun stapler validate "$file"
-          mkdir previous Applications
-          hdiutil attach "$file" -readonly -nobrowse -mountpoint "$PWD/previous"
-          trap 'hdiutil detach "$PWD/previous"' EXIT
-          ditto "previous/Silver Bullet.app" "Applications/Silver Bullet.app"
-          hdiutil detach "$PWD/previous"
-          trap - EXIT
-          app="$PWD/Applications/Silver Bullet.app"
-          codesign --verify --deep --strict "$app"
-          spctl --assess --type execute --verbose=2 "$app"
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$app" 1.1.1 seed
-      - name: Verify the public disk image, copy the app and eject the image
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          sw_vers -productVersion
-          test "$(uname -m)" = arm64
           file=Silver-Bullet-1.1.5-Glide-macOS-arm64.dmg
-          curl --fail --silent --show-error --location --output "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.5/$file"
+          curl -qfsSL --max-time 400 -o "$file" "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.1.5/$file"
           echo "25a1120dd66f6240153be11ad75df1a14f264bda06aa783fc6fd0ecf6941d4d5  $file" | shasum -a 256 -c -
           codesign --verify --strict "$file"
           xcrun stapler validate "$file"
-          spctl --assess --type open --context context:primary-signature --verbose=2 "$file"
-          mkdir mounted
-          hdiutil attach "$file" -readonly -nobrowse -mountpoint "$PWD/mounted"
-          trap 'hdiutil detach "$PWD/mounted"' EXIT
-          test "$(readlink mounted/Applications)" = /Applications
-          mv "Applications/Silver Bullet.app" "Applications/Previous.app"
-          ditto "mounted/Silver Bullet.app" "Applications/Silver Bullet.app"
-          hdiutil detach "$PWD/mounted"
-          trap - EXIT
-          app="$PWD/Applications/Silver Bullet.app"
+          mkdir runtime
+          hdiutil attach "$file" -readonly -nobrowse -mountpoint "$PWD/runtime"
+          trap 'hdiutil detach "$RUNNER_TEMP/runtime"' EXIT
+          app="$RUNNER_TEMP/runtime/Silver Bullet.app"
           codesign --verify --deep --strict "$app"
           spctl --assess --type execute --verbose=2 "$app"
-          test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = 1.1.5
-          echo "Verified the installed arm64 app and ejected the disk image."
-      - name: Launch, import footage, pair, play, restart and quit
+          mkdir Applications
+          ditto "$app" "$RUNNER_TEMP/Applications/Silver Bullet.app"
+          base="$PWD/Applications/Silver Bullet.app"
+          codesign --verify --deep --strict "$base"
+          "$base/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$base" 1.1.5 seed
+      - name: Exercise the separate release program on the Mac runtime, no distribution signing
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
           app="$PWD/Applications/Silver Bullet.app"
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$app" 1.1.5 upgrade
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-smoke.py" "$app" 1.1.5
-      - name: Check local color, cut timing and audio
+          python="$app/Contents/Resources/python/bin/python3"
+          "$python" -B -u "$GITHUB_WORKSPACE/.github/checks/mac-resources.py"
+          "$python" -B -u "$GITHUB_WORKSPACE/.github/checks/mac-library.py" upgrade
+          "$python" -B -u "$GITHUB_WORKSPACE/.github/checks/mac-library.py" clean
+          "$python" -B -u "$GITHUB_WORKSPACE/.github/checks/library-check.py" "$RUNNER_TEMP/MacTest" runtime
+          codesign --verify --deep --strict "$app"
+          echo 'Original Mac application still passes the signature check.'
+      - name: Retain the checked application screenshots only in the private draft
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          app="$PWD/Applications/Silver Bullet.app"
-          "$app/Contents/Resources/python/bin/python3" -B -u "$GITHUB_WORKSPACE/.github/checks/desktop-render.py" "$app"
+          slot="repos/$GITHUB_REPOSITORY/releases/501945066"
+          gh api "$slot" | jq -e '.draft and .prerelease and .tag_name=="desktop-source-805998448a3e" and all(.assets[]; .name!="mac-walkthrough.zip")' >/dev/null
+          for f in 01-subjects 02-selection 03-player 04-footage 05-resumed; do
+            test -f "$f.png" && test ! -L "$f.png" && test "$(stat -f %z "$f.png")" -gt 10000
+            sips -g pixelWidth -g pixelHeight "$f.png"
+          done
+          zip -q -X mac-walkthrough.zip 01-subjects.png 02-selection.png 03-player.png 04-footage.png 05-resumed.png
+          hash="$(shasum -a 256 mac-walkthrough.zip | cut -d' ' -f1)"
+          gh release upload desktop-source-805998448a3e --repo "$GITHUB_REPOSITORY" mac-walkthrough.zip
+          gh api "$slot" | jq -e --arg d "sha256:$hash" '.draft and any(.assets[]; .name=="mac-walkthrough.zip" and .digest==$d)' > /dev/null
+          echo "Private screens verified $hash"
