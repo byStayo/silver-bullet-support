@@ -26,6 +26,43 @@ if (APPLE_PLAYER) {
     }
     if(stage()==="library"){
       await tap(()=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==="Footage"&&visible(b)),'footage');
+      const input=await until(()=>$('.fs-clips input[type=search]'));
+      input.value='Camera-';
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      const first=await until(()=>[...document.querySelectorAll('.fs-matches .fs-tile')].find(t=>visible(t)&&t.querySelector('img')?.naturalWidth&&t.textContent.includes("Camera-")));
+      first.click();
+      await until(()=>$('.fs-matches .fs-tile[aria-pressed=true]'));
+      ui.setItem('tourPick',first.dataset.key);
+      await tap('[data-all-footage]','across');
+      return;
+    }
+    if(stage()==="across"){
+      await until(()=>$('#ft-query')?.value==='Camera-'&&$('#ft-list button img')?.naturalWidth);
+      if(location.href.includes('Camera-')||location.href.includes(ui.getItem('tourPick')))throw Error('target');
+      const video=await until(()=>$('#ft-detail video'));
+      video.muted=true;
+      await until(()=>video.readyState>=1 && video.duration>.18 && video.currentSrc,40);
+      const t=Math.min(.30,video.duration/2);
+      video.currentTime=t;
+      await until(()=>!video.seeking&&video.readyState>=2&&Math.abs(video.currentTime-t)<.13&&video.videoWidth>0,40);
+      const part=await fetch(video.currentSrc,{headers:{Range:'bytes=0-31'}});
+      if(part.status!==206 || !part.headers.get('Content-Range')?.startsWith('bytes 0-31/') || (await part.arrayBuffer()).byteLength!==32)throw Error('playback');
+      if(document.documentElement.scrollWidth>innerWidth+2)throw Error("overflow");
+      if(typeof captureScreen==='function')await captureScreen('04-footage');
+      ui.setItem('tourSeek','yes');
+      return await tap('#ft-back-to-work','resumed');
+    }
+    if(stage()==="resumed"){
+      const restored=await until(()=>$('.fs-matches .fs-tile[aria-pressed=true]'));
+      if(restored.dataset.key!==ui.getItem('tourPick')||$('.fs-clips input[type=search]')?.value!=='Camera-'||location.hash!=='#library/footage'||ui.getItem('tourSeek')!=='yes')throw Error('target');
+      if(!/1 selected/.test($('[data-footage=picked]').textContent)||location.search.includes("resumeFootage"))throw Error('target');
+      if(typeof captureScreen==='function')await captureScreen('05-resumed');
+      ui.setItem('tourVerified','yes');
+      restored.click();
+      await until(()=>!$('.fs-matches .fs-tile[aria-pressed=true]'));
+      const input=$('.fs-clips input[type=search]'); input.value='';
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      await until(()=>!$('.fs-clips input[type=search]').value);
       const filter = await until(()=>$('[data-footage=filter][data-key="SUBJECT"]'));
       await until(()=>[...filter.querySelectorAll("img")].every(img=>img.complete&&img.naturalWidth));
       if(!visible(filter))await tap('[data-footage=expand]','footage');
@@ -81,7 +118,7 @@ if (APPLE_PLAYER) {
         plays.push({seconds:movie.duration,end:movie.currentTime,width:movie.videoWidth,height:movie.videoHeight,frames:finished.totalVideoFrames-q.totalVideoFrames,
           dropped:finished.droppedVideoFrames-q.droppedVideoFrames,callbacks:samples.length,first:samples[0][0],last:samples.at(-1)[0]});
       }
-      report({ok:true,job:ui.getItem("job"),id:url.pathname.split('/')[3],plays,...details});
+      report({ok:true,returned:ui.getItem("tourVerified")==="yes",job:ui.getItem("job"),id:url.pathname.split('/')[3],plays,...details});
       return;
     }
     throw Error("page");
@@ -110,6 +147,11 @@ if (APPLE_PLAYER) {
     control.scrollIntoView({block:"center"});set(phase);control.click();
   };
   const stateInfo={};
+  const shot=async name=>{
+    await document.fonts.ready;
+    await pause(550);
+    await window.pywebview.api.screenshot(name);
+  };
   const sample=()=>{
     const movie=$("#movie");
     Object.assign(stateInfo,{source:Boolean(movie?.getAttribute("src")),saved:new URL(location.href).searchParams.has('id'),
@@ -130,8 +172,47 @@ if (APPLE_PLAYER) {
     }
     if(stage()==="library"){
       await tap(()=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==="Footage"&&visible(b)),'footage');
+      const input=await until(()=>$('.fs-clips input[type=search]'));
+      input.value='Camera-';
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      const first=await until(()=>[...document.querySelectorAll('.fs-matches .fs-tile')].find(t=>visible(t)&&t.querySelector('img')?.naturalWidth&&t.textContent.includes("Camera-")));
+      first.click();
+      await until(()=>$('.fs-matches .fs-tile[aria-pressed=true]'));
+      ui.setItem('tourPick',first.dataset.key);
+      await tap('[data-all-footage]','across');
+      return;
+    }
+    if(stage()==="across"){
+      await until(()=>$('#ft-query')?.value==='Camera-'&&$('#ft-list button img')?.naturalWidth);
+      if(location.href.includes('Camera-')||location.href.includes(ui.getItem('tourPick')))throw Error('target');
+      const video=await until(()=>$('#ft-detail video'));
+      video.muted=true;
+      await until(()=>video.readyState>=1 && video.duration>.18 && video.currentSrc,40);
+      const t=Math.min(.30,video.duration/2);
+      video.currentTime=t;
+      await until(()=>!video.seeking&&video.readyState>=2&&Math.abs(video.currentTime-t)<.13&&video.videoWidth>0,40);
+      const part=await fetch(video.currentSrc,{headers:{Range:'bytes=0-31'}});
+      if(part.status!==206 || !part.headers.get('Content-Range')?.startsWith('bytes 0-31/') || (await part.arrayBuffer()).byteLength!==32)throw Error('playback');
+      if(document.documentElement.scrollWidth>innerWidth+2)throw Error("overflow");
+      await shot('06-search');
+      ui.setItem('tourSeek','yes');
+      return await tap('#ft-back-to-work','resumed');
+    }
+    if(stage()==="resumed"){
+      const restored=await until(()=>$('.fs-matches .fs-tile[aria-pressed=true]'));
+      if(restored.dataset.key!==ui.getItem('tourPick')||$('.fs-clips input[type=search]')?.value!=='Camera-'||location.hash!=='#library/footage'||ui.getItem('tourSeek')!=='yes')throw Error('target');
+      if(!/1 selected/.test($('[data-footage=picked]').textContent)||location.search.includes("resumeFootage"))throw Error('target');
+      await shot('07-restored');
+      ui.setItem('tourVerified','yes');
+      restored.click();
+      await until(()=>!$('.fs-matches .fs-tile[aria-pressed=true]'));
+      const input=$('.fs-clips input[type=search]'); input.value='';
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      await until(()=>!$('.fs-clips input[type=search]').value);
       const filter = await until(()=>$('[data-footage=filter][data-key="SUBJECT"]'));
       if(!visible(filter))await tap('[data-footage=expand]','footage');
+      await until(()=>[...filter.querySelectorAll("img")].every(img=>img.complete&&img.naturalWidth));
+      await shot('01-topics');
       await tap('[data-footage=filter][data-key="SUBJECT"]','group');
       const chosen=$('.fs-subject:has([aria-pressed=true])');
       if(!chosen)throw Error('group');
@@ -144,6 +225,7 @@ if (APPLE_PLAYER) {
       if(s.color===s.backgroundColor||!css('--studio-action'))throw Error('target');
       ui.setItem('group',JSON.stringify({tiles:tiles.length,ctah:action.offsetHeight,color:s.color,background:s.backgroundColor,
         count:Number(action.innerText.match(/[0-9]+/)[0]),found:Date.now()-Number(ui.getItem('opened'))}));
+      await shot('02-coastline');
       ui.setItem('requestTime',String(Date.now()));
       return await tap(()=>action,'render');
     }
@@ -208,7 +290,27 @@ if (APPLE_PLAYER) {
         plays.push({seconds:movie.duration,end:movie.currentTime,width:movie.videoWidth,height:movie.videoHeight,frames:finished.totalVideoFrames-q.totalVideoFrames,
           dropped:finished.droppedVideoFrames-q.droppedVideoFrames,callbacks:samples.length,first:samples[0][0],last:samples.at(-1)[0]});
       }
-      report({ok:true,stateInfo:sample(),job:ui.getItem("job"),id:url.pathname.split('/')[3],plays,...details});
+      await shot('03-film');
+      await tap('[data-act=edit-film]','edit');
+      await until(()=>!document.body.classList.contains('tl-reviewing')&&visible($('.tl-done')));
+      const choices=()=>Array.from(document.querySelectorAll('#scenes button[data-act=scene]'));
+      await until(()=>choices().length>=2);
+      const first=choices().findIndex(b=>b.getAttribute('aria-current')==='step');
+      if(first<0)throw Error('group');
+      const next=first===1?0:1;
+      await tap(()=>choices()[next],'select');
+      await until(()=>choices()[next]?.getAttribute('aria-current')==='step');
+      details.timelineShots=choices().length;
+      details.changedSelection=true;
+      await shot('04-editor');
+      await tap('.tl-done','review');
+      await until(()=>document.body.classList.contains('tl-reviewing')&&visible($('#tl-keep')));
+      if($('#tl-keep').innerText.trim()!=='Keep in Watch')throw Error('target');
+      await tap('#tl-keep','watch');
+      await until(()=>$('#tl-keep').innerText.trim()==='In Watch'&&$('#tl-keep').disabled,35);
+      await shot('05-watch');
+      details.confirmedKeep=true;
+      report({ok:true,returned:ui.getItem("tourVerified")==="yes",stateInfo:sample(),job:ui.getItem("job"),id:url.pathname.split('/')[3],plays,...details});
       return;
     }
     throw Error("page");

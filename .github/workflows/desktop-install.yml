@@ -1,4 +1,4 @@
-name: Check the published Windows preview as a normal desktop user
+name: Restore a selection, edit and reopen Watch as a standard Windows 1.2.4 user
 on:
   workflow_dispatch:
     inputs:
@@ -8,13 +8,13 @@ on:
         default: windows
         options: [windows]
 permissions:
-  contents: read
+  contents: write
 jobs:
   install:
     if: >-
       github.repository == 'byStayo/silver-bullet-support' &&
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
-      startsWith(github.ref, 'refs/tags/desktop-profile-c-123-') && inputs.scope == 'windows'
+      startsWith(github.ref, 'refs/tags/desktop-watch-124-') && github.run_attempt == '1' && inputs.scope == 'windows'
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
@@ -27,18 +27,18 @@ jobs:
         shell: pwsh
         run: |
           $p = Join-Path $env:RUNNER_TEMP 'SBSetup.exe'
-          $name = 'Silver-Bullet-Setup-1.2.3-Windows-x64.exe'
-          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.2.3/$name"
+          $name = 'Silver-Bullet-Setup-1.2.4-Windows-x64.exe'
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v1.2.4/$name"
           curl.exe --disable --fail --silent --show-error --location --retry 2 --proto '=https' --proto-redir '=https' --output $p $url
-          if ($LASTEXITCODE -ne 0 -or (Get-Item $p).Length -ne 1471554915) { throw 'Incorrect download' }
+          if ($LASTEXITCODE -ne 0 -or (Get-Item $p).Length -ne 1471592778) { throw 'Incorrect download' }
           $sha = (Get-FileHash $p -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($sha -ne 'd797d3a4ed4f4cc94f8050d704818d5e002708d8814d32ebfe639c4d7de450ff') { throw 'Wrong installer' }
+          if ($sha -ne '28773673f58e537743f675f31e1dab0e08c3608e645f0d180b536926b621e214') { throw 'Wrong installer' }
           Write-Host "Verified public setup $name $sha"
           $proc = Start-Process -FilePath $p -ArgumentList '/S' -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw 'Setup failed' }
           $root = "$env:ProgramFiles\Silver Bullet"
-          if ((Get-Item "$root\Silver Bullet.exe").VersionInfo.FileVersion -ne '1.2.3') { throw 'Wrong version' }
-      - name: Open and replay a private film from a new standard Windows profile
+          if ((Get-Item "$root\Silver Bullet.exe").VersionInfo.FileVersion -ne '1.2.4') { throw 'Wrong version' }
+      - name: Select a shot, keep the reviewed film in Watch and check it after restart
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -49,7 +49,7 @@ jobs:
           if ($folder -notmatch '^[A-Za-z]:\\[\w.\\-]+$') { throw 'Unexpected workspace' }
           New-Item -ItemType Directory -Path $folder -ErrorAction Stop | Out-Null
           $source = Join-Path $env:GITHUB_WORKSPACE '.github/checks'
-          foreach ($name in @('desktop-editor.py','desktop-library.py','desktop-smoke.py','library-check.py','library-check.js','desktop-receive.py')) {
+          foreach ($name in @('desktop-library.py','library-check.py','library-check.js','desktop-receive.py')) {
             Copy-Item -LiteralPath (Join-Path $source $name) -Destination $folder
           }
           $pw = [Security.SecureString]::new()
@@ -73,10 +73,54 @@ jobs:
             Write-Host 'Following the installed customer process.'
           }
           $proc.WaitForExit()
-          Get-Content $log | Where-Object { $_ -match '^(All eight jobs|Visible Silver Bullet window|Accessible setup controls|Saved setup|Check stage|Standard profile|Verified [0-9]+ packaged|Automatic subjects|Scanned |First group ms|Private result |Exact job and rendered bytes|Disposable profile fully|Ordinary access|Native Library window|Installed Library clean|Normal usage failure|Profile check)' }
+          Get-Content $log | Where-Object { $_ -match '^(Verified all-source|Verified component|Verified the 630 program|Window evidence|Window issue|Timeline and Watch|Watch readback|Private cut SHA256|All eight jobs|Visible Silver Bullet window|Accessible setup controls|Saved setup|Check stage|Standard profile|Verified [0-9]+ packaged|Automatic subjects|Scanned |First group ms|Private result |Exact job and rendered bytes|Disposable profile fully|Ordinary access|Native Library window|Installed Library clean|Normal usage failure|Profile check)' }
           if ($proc.ExitCode -ne 0) {
             Get-Content $err | ForEach-Object { if ($_ -match '([^\\"]+\.py)", line ([0-9]+)') { Write-Host ('Check site ' + $Matches[1] + ' ' + $Matches[2]) } }
             Get-Content $err | Where-Object { $_ -match '^(subprocess.TimeoutExpired|subprocess.CalledProcessError|TimeoutExpired|\w+Error|RuntimeError|OSError|AssertionError|FileNotFoundError|PermissionError|Traceback)' } | Select-Object -Last 5
             throw "Standard profile check reported exit $($proc.ExitCode)"
           }
           if (!(Select-String -Path $log -SimpleMatch 'Ordinary access passed')) { throw 'Incomplete playback' }
+          if (!(Select-String -Path $log -SimpleMatch 'Watch readback after restart matched')) {throw 'Missing Watch proof'}
+          $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$($user.SID.Value)"
+          $localHome = [Environment]::ExpandEnvironmentVariables((Get-ItemProperty -LiteralPath $key).ProfileImagePath)
+          if ((Split-Path -Leaf $localHome) -notlike 'LibraryQA*') {throw 'Different test profile'}
+          $source = Join-Path $localHome 'AppData\Local\SBProof'
+          $paths = @('01-topics.png','02-coastline.png','03-film.png','04-editor.png','05-watch.png','06-search.png','07-restored.png','first-cut.mp4')
+          if ((Get-Item -LiteralPath $source).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {throw 'Unexpected location'}
+          $items = @()
+          foreach ($name in $paths) {
+            $a = Get-Item -LiteralPath (Join-Path $source $name)
+            if ($a -isnot [System.IO.FileInfo] -or $a.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or $a.Length -lt 9000 -or $a.Length -gt 35000000) {throw 'Missing or unexpected file'}
+            $items += $a.FullName
+            Write-Host ('Generated ' + $name + ' ' + (Get-FileHash -Algorithm SHA256 -LiteralPath $a.FullName).Hash.ToLowerInvariant())
+          }
+          $out = Join-Path $env:RUNNER_TEMP 'windows-watch-124.zip'
+          if (Test-Path $out) {throw 'Archive exists'}
+          Compress-Archive -LiteralPath $items -DestinationPath $out -CompressionLevel Fastest
+          Write-Host ('Archive ' + (Get-FileHash -Algorithm SHA256 -LiteralPath $out).Hash.ToLowerInvariant())
+      - name: Preserve the seven WebView2 views and the generated cut privately
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_RUN_ATTEMPT -ne '1') {throw 'First attempt required'}
+          $repo = $env:GITHUB_REPOSITORY
+          $address = "repos/$repo/releases/501890834"
+          $tag = 'library-private-qa-123-b39f50ee'
+          function Get-EvidenceDraft {
+            $d = gh api $address | ConvertFrom-Json
+            if ($LASTEXITCODE -or $d.draft -ne $true -or $d.id -ne 501890834 -or $d.tag_name -ne $tag) {throw 'Missing private destination'}
+            foreach ($id in 962959455,963029531,963076896,963442701) {if ($d.assets.id -notcontains $id) {throw 'Prior proof missing'}}
+            return $d
+          }
+          $draft = Get-EvidenceDraft
+          if ($draft.assets.Count -ne 4) {throw 'Changed proof set'}
+          $inputFile = Join-Path $env:RUNNER_TEMP 'windows-watch-124.zip'
+          $digest = 'sha256:'+(Get-FileHash -LiteralPath $inputFile -Algorithm SHA256).Hash.ToLowerInvariant()
+          gh release upload $tag $inputFile -R $repo
+          if ($LASTEXITCODE) {throw 'Check upload state'}
+          $after = Get-EvidenceDraft
+          $matching = @($after.assets | Where-Object { $_.name -eq 'windows-watch-124.zip' -and $_.digest -eq $digest -and $_.state -eq 'uploaded' })
+          if ($matching.Count -ne 1 -or $after.assets.Count -ne 5) {throw 'Verify the generated assets'}
+          Write-Host 'Confirmed private archive and preserved earlier evidence.'

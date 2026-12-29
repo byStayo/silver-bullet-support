@@ -139,7 +139,7 @@ def measure(index,board):
     coast=[m for m in marks if m["subject"]=="coast"]
     print("Different scene pairs",[(int(a["sketch"])^int(b["sketch"])).bit_count() for i,a in enumerate(coast) for b in coast[:i]][:15],flush=True)
 
-"""Use a newly installed program with a disposable profile. Fixtures and all output stay on this runner."""
+"""Use a newly installed program with a disposable profile. Only the seven generated views and private example cut leave this runner."""
 import hashlib, json, os, sys, runpy, time, subprocess, tempfile, urllib.parse, re, traceback
 from pathlib import Path
 import requests
@@ -168,10 +168,13 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 manifest=json.loads((program/"app-files.json").read_bytes())
 common={k:v for k,v in manifest["files"].items() if not k.startswith("tools/inspo-runtime/")}
-assert len(common)==622 and len(manifest["files"])==624 and manifest["version"]=="1.2.3"
-assert hashlib.sha256(json.dumps(dict(files=common,version="1.2.3"),sort_keys=True).encode()).hexdigest()=="34abf2da87d837a8361cb78417347cd7085343a36830d95695552df980599780"
+assert len(common)==628 and len(manifest["files"])==630 and manifest["version"]=="1.2.4"
+assert hashlib.sha256(json.dumps(dict(files=common,version="1.2.4"),sort_keys=True).encode()).hexdigest()=="b37eef6764af2e93bd0483d561e62496d8ac23f3a4d67ed0695ac457723b0de3"
 assert all(digest(program/n)==v for n,v in manifest["files"].items())
-print('Verified the 624 program files of 1.2.3, including the 622 common files.',flush=True)
+print('Verified the 630 program files of 1.2.4, including the 628 common files.',flush=True)
+for key in ('desktop/linked.py','desktop/match_13.py','mobile_gateway.py','web/match-13.js','tools/cut_room_story.py','studio/video_archive.py','web/film-timeline.css'):
+    assert key in common
+    print("Verified component",key,common[key],flush=True)
 def wait(fn,t,what):
     end=time.monotonic()+t
     while time.monotonic()<end:
@@ -199,7 +202,7 @@ def session():
     wait(lambda:c.get(base+"/health",timeout=2).json().get("service")=="silver-bullet",120,"Studio")
     assert c.get(base+"/api/desktop",timeout=12).status_code in (401,403)
     assert c.post(base+"/api/session",json=dict(entry=entry(port)),timeout=15).ok
-    assert c.get(base+"/api/desktop",timeout=20).json()["version"]=="1.2.3"
+    assert c.get(base+"/api/desktop",timeout=20).json()["version"]=="1.2.4"
     return base,c,port
 def call(action,**props):
     res=c.post(base+"/api/desktop",json=dict(action=action,**props),timeout=45)
@@ -380,11 +383,24 @@ with isolated_home(prefix='Desktop Library QA ') as place:
         implementation=runpy.run_path(str(base_dir/"desktop-library.py"))
         result=implementation['open_window'](base,entry(port),tour,640)
         print("View reached, state at return",result.get("stateInfo"),flush=True)
+        assert result["returned"] is True
+        print("Verified all-source search, a decoded seek, 206 bytes and the restored exact selection before editing.",flush=True)
         assert result["count"]==group["picks"] and result["tiles"]==len(group["clips"])
         if not win:
             assert result['speakerGap']>=4 and result['listenWidth']>100
             print("Listen control gap",result["speakerGap"],"width",result["listenWidth"],flush=True)
         movie=inspect_movie(result)
+        assert result["changedSelection"] and result["timelineShots"]>=2 and result["confirmedKeep"]
+        file_id=result['id']
+        original_digest=hashlib.sha256(movie).hexdigest()
+        def watch_item():
+            info=read(workflow="desk")
+            assert len(info["watch"])==1 and info["watch"][0]==file_id
+            item,=[f for f in info['films'] if f['id']==file_id]
+            assert item['sha256']==original_digest
+            return item["id"], item["sha256"]
+        watch=watch_item()
+        print("Timeline and Watch",result["timelineShots"],"shots. Changed selected shot and returned to review. Exactly one Watch item.",flush=True)
         target=work/"private-edit.mp4";target.write_bytes(movie)
         video=json.loads(subprocess.check_output([str(probe),"-v","error","-select_streams","v:0","-count_frames","-show_streams","-of","json",str(target)],timeout=30))["streams"][0]
         frames=int(video['nb_read_frames'])
@@ -399,6 +415,14 @@ with isolated_home(prefix='Desktop Library QA ') as place:
         base,c,port=session()
         assert inspect_movie(result)==movie
         assert all(digest(f)==ident for f,ident in originals.items())
+        assert watch==watch_item()
+        print("Watch readback after restart matched the exact ID and digest. All camera originals unchanged.", flush=True)
+        evidence=Path(os.environ["LOCALAPPDATA"])/"SBProof"
+        assert sorted(p.name for p in evidence.iterdir())==["01-topics.png","02-coastline.png","03-film.png","04-editor.png","05-watch.png","06-search.png","07-restored.png"]
+        assert len({digest(p) for p in evidence.iterdir()})==7
+        assert video['codec_name']=='h264' and int(video["width"])==1080 and int(video["height"])==1920
+        assert len(movie)<35000000
+        with (evidence/'first-cut.mp4').open('xb') as target_file:target_file.write(movie)
         print("Exact job and rendered bytes reopened after restart, seeking worked, unpaired access denied, all originals unchanged.",flush=True)
     except Exception:
         log_diagnostics()

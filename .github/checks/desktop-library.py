@@ -83,6 +83,53 @@ def open_window(base, entry, script=TOUR, timeout=180):
         assert winforms.renderer=="edgechromium"
         result=[];done=Event()
         class Verdict:
+            def screenshot(self, name):
+                import os,io
+                from System import Action
+                from System.IO import MemoryStream
+                from Microsoft.Web.WebView2.Core import CoreWebView2CapturePreviewImageFormat
+                from PIL import Image
+                if name not in ('01-topics','02-coastline','03-film','04-editor','05-watch','06-search','07-restored'):
+                    raise ValueError('Unknown stage')
+                stage='native'
+                try:
+                    folder=Path(os.environ['LOCALAPPDATA'])/'SBProof'
+                    assert folder.is_dir() and folder.parent.is_dir()
+                    form=win.native
+                    assert form.InvokeRequired
+                    tasks=[]
+                    stream=MemoryStream()
+                    def snap():
+                        def children(control):
+                            for view in control.Controls:
+                                if view.GetType().FullName=='Microsoft.Web.WebView2.WinForms.WebView2':
+                                    yield view
+                                elif view.HasChildren:
+                                    yield from children(view)
+                        views=list(children(form))
+                        if len(views)!=1:return
+                        core=views[0].CoreWebView2
+                        address=urlsplit(str(core.Source))
+                        if address.scheme!='http' or address.netloc!=parsed.netloc or 'entry=' in address.fragment:return
+                        tasks.append(core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,stream))
+                    stage='invoke'
+                    form.Invoke(Action(snap))
+                    stage='capture'
+                    if len(tasks)!=1 or not tasks[0].Wait(12000):raise RuntimeError('No capture')
+                    data=bytes(stream.ToArray())
+                    stream.Dispose()
+                    stage='pixels'
+                    assert 9000<len(data)<8500000 and data.startswith(b'\x89PNG\r\n\x1a\n')
+                    with Image.open(io.BytesIO(data)) as opened:
+                        assert opened.width>=820 and opened.height>=470
+                        limits=opened.convert('L').getextrema()
+                        assert limits[1]-limits[0]>60
+                    with (folder/(name+'.png')).open('xb') as out:out.write(data)
+                    print('Window evidence',name,len(data),flush=True)
+                    return True
+                except Exception as exc:
+                    print('Window issue',name,stage,type(exc).__name__,flush=True)
+                    return False
             def result(self, state):
                 result.append(state)
                 done.set()
@@ -112,7 +159,7 @@ def open_window(base, entry, script=TOUR, timeout=180):
     if not outcome.get("ok"):
         phase=outcome.get("step")
         status=outcome.get("reason")
-        if phase not in ("make","library","footage","settings","return","cleared","group","pick","render","replay1","replay2","preview"):phase="other"
+        if phase not in ("make","library","footage","settings","return","cleared","group","pick","render","replay1","replay2","preview","across","resumed","edit","review","select","watch"):phase="other"
         if status not in ("page","overflow","target","order","timeout","make","playback","unavailable","group","render"):status="other"
         raise RuntimeError("Library window stopped at "+phase+" ("+status+")")
     return outcome
