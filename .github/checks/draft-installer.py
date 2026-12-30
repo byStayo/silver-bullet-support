@@ -12,16 +12,16 @@ STAGE = 499709534
 FILES = {
     "mac1227": ("review.dmg", 1314043857, "02570faba5bbbb50b44b894a1143e65cf9a55edef156d5f07af5289874234d81"),
     "win1227": ("setup.exe", 1471214724, "7f605925e8bdf900c03c512e343ed119d66b7e9ae961ab7f50d8fa4ae445882b"),
-    "check-w": ("input.sealed", 9860678, "a130d8423f95026cf8274186c63c29afb1285e07872710331399babb7b8dd370"),
+    "check-w": ("input.sealed", 9908092, "ccdccdc4cf0e32e515cc02b2fc6e92f5645902d870613ef1ef13f4109d5d15db"),
     "mac117": ("desktop.dmg", 1311641766, "54b82c6b6fb0b218fb903154cae60a6aab15e97011001fe9197fc533f2565fb2"),
-    "check-i": ("input.sealed", 10142161, "101a72cfe44d8fc9e2dbec29e876491db9a676a38fb13b418a6d9c475f0b2bcd"),
+    "check-i": ("input.sealed", 9908092, "ccdccdc4cf0e32e515cc02b2fc6e92f5645902d870613ef1ef13f4109d5d15db"),
     "check-p": ("input.sealed", 6293441, "7693464e06820adb9beb41501eb706ece81f9fc0a2fb9cdd6250cbc22261cfcd"),
     "win": ("original.exe", 1471246684, "dc4e7862b89324eef56230013659b76a9f15c9fc50dabe4410a464b890b8d165"),
     "mac": ("test.dmg", 1316557024, "4cc57052a77d6df08d96dbcef0fec6d422a5c33751a699cff49cea46fdeacbf2"),
 }
 
 
-ALIASES = {"check-p": "check-p32", "check-i": "check-i50", "check-w": "check-w6"}
+ALIASES = {"check-p": "check-p32", "check-i": "check-i51", "check-w": "check-i51"}
 
 
 def read(path, binary=False):
@@ -95,7 +95,7 @@ if __name__ == "__main__":
     kind = sys.argv[1]
     download(kind)
     # Only the desktop export check needs the second verified installer.
-    if kind == "check-i" and ALIASES[kind] in ("check-i30", "check-i43", "check-i45"):
+    if kind == "check-i" and ALIASES[kind] in ("check-i30", "check-i43", "check-i51"):
         download("mac117")
-    if kind == "check-i" and ALIASES[kind] == "check-i45":
+    if kind == "check-i" and ALIASES[kind] == "check-i51":
         download("mac1227")
