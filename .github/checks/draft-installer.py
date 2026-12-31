@@ -15,13 +15,13 @@ FILES = {
     "check-w": ("input.sealed", 9912045, "926110e72238379000fceafd8b9d8c6fb5e8dd4f60d15a55635904c2d0cf3ee7"),
     "mac117": ("desktop.dmg", 1311641766, "54b82c6b6fb0b218fb903154cae60a6aab15e97011001fe9197fc533f2565fb2"),
     "check-i": ("input.sealed", 9912045, "926110e72238379000fceafd8b9d8c6fb5e8dd4f60d15a55635904c2d0cf3ee7"),
-    "check-p": ("input.sealed", 1933761, "a4e8c75b55897167943e7ea1b2c0ba6db7f8eb3be7adac945db10d7c41f23617"),
+    "check-p": ("input.sealed", 1984829, "0c72d52c3643200d17197b08ce73d9491007efd3a4a9cbbffa861ea2fd90b693"),
     "win": ("original.exe", 1471246684, "dc4e7862b89324eef56230013659b76a9f15c9fc50dabe4410a464b890b8d165"),
     "mac": ("test.dmg", 1316557024, "4cc57052a77d6df08d96dbcef0fec6d422a5c33751a699cff49cea46fdeacbf2"),
 }
 
 
-ALIASES = {"check-p": "check-p36", "check-i": "check-i52", "check-w": "check-i52"}
+ALIASES = {"check-p": "check-p37", "check-i": "check-i52", "check-w": "check-i52"}
 
 
 def read(path, binary=False):
